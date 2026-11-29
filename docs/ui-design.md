@@ -154,6 +154,8 @@ with the cursor set and the game's own confirm run. port/game/battle_ui.c.)
 - **Top**: the selected slot's details (party, location, time, gil). **[dropped: the PS1's file list already shows
   them; the top keeps the paused scene]**
 - Overwriting needs a separate confirmation, never one tap. **[done: the game's own confirm]**
+- 99 files in the one list (the PS1's 15 a card): FILE01-FILE15 are card1.mcr, FILE16-FILE30 card2.mcr, and so on
+  to card7.mcr (port/psx/card.c; design.md "Saves"). L and R go a page up and down, as on the PS1. **[done]**
 
 ## World map
 - **Top**: the 3D world without the minimap. **[done]**

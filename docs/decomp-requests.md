@@ -395,6 +395,14 @@ its reader tools/field_maps.py, which tools/bake_maps.py calls).
 
 ---
 
+### R40 (2026-11-29). SAVE_FILES overridable
+The port's save screen lists 99 files (seven card files end to end, port/psx/card.c). The count is
+`#define SAVE_FILES 15` in include/ovl_39.h, which sizes `SaveMenu.files` and `SaveCheck.dir`; the port compiles
+against a copy of the header with that line changed (its Makefile, `$(GEN)/include/ovl_39.h`). Asked: wrap the
+define in `#ifndef SAVE_FILES` so a port can give its own with `-D`, and note at `s_menuSave` / `s_menuSaveCheck`
+that a longer list needs them moved (what follows them in the overlay's memory is 15 files on). No change to the
+PS1 output.
+
 ## Open findings from the port (queued while the decomp session was offline)
 
 ### F1 (2026-10-11). Definition/declaration mismatch that tools/void_returns.py misses

@@ -6,6 +6,13 @@
 #include "ovl_39.h"
 #include "port_buttons.h"
 
+/* The screen's state with 99 files to its list (SAVE_FILES: the Makefile's, over the decomp's 15; port/psx/card.c
+ * keeps them in seven card files): the list's rows and the card check's directory are too long for their place in
+ * the overlay's memory, where what follows them is 15 files on, so they are the port's own here (these definitions
+ * take the names from the linker's PS1 addresses, build/gen/psx_syms.ld). */
+SaveMenu s_menuSave;
+SaveCheck s_menuSaveCheck;
+
 /* a tap at (x, y) in the frame's coordinates: 1 with the confirm press in *press, -1 taken, 0 not here */
 int port_save_tap(int x, int y, unsigned *press) {
     if (!g_gameState || g_menu.state != 3 || s_menuSave.phase != SAVE_PH_READY || fade_isBusy()) return 0;

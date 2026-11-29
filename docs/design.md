@@ -147,8 +147,12 @@ ducked (`docs/voice-packs.md`).
 - Touch (`port/3ds/touch.c`): FF9 points at the selected entry with a hand; the renderer records where it is drawn.
   A tap steers the game's own cursor there with d-pad presses (rows, then columns; cells in the card game) and
   confirms; swipe left is back, swipe up/down scrolls. The game's cursor logic is never bypassed.
-- Saves: two memory cards, raw `.mcr` images (`port/psx/card.c`): emulator and PS1-card saves load, and the port's
-  saves work in emulators. Disc changes: the disc the game's own screen asks for goes in the drive.
+- Saves: memory cards, raw `.mcr` images (`port/psx/card.c`): emulator and PS1-card saves load, and the port's
+  saves work in emulators. The save screen lists 99 files as one card: seven card files end to end
+  (`cards/card1.mcr` … `card7.mcr`, fifteen files each, the last nine), file n in card (n-1)/15+1 under the name
+  it has on a card of its own; a card file is made when a file is first saved to it. The list's length is the
+  decomp's `SAVE_FILES`, compiled from a copy of its header with that line changed (Makefile), and the screen's
+  state that it sizes is the port's own storage (save_touch.c), not the overlay's. Disc changes: the disc the game's own screen asks for goes in the drive.
 - Suspend/resume through the HOME menu and sleep mode (libctru's applet handling).
 
 ## 7. Data

@@ -65,7 +65,12 @@ fx_srcs_of = $(foreach f,$(FX_SRCS),$(if $(filter $(1),$(call bin_of,$(f))),$(f)
 weak_src  = $(filter src_equiv/% docs/wip/%,$(1))
 header_of = $(if $(filter main,$(1)),ff9.h,$(if $(filter fx_%,$(1)),btlfx_mod.h,$(1).h))
 
-PORT_HDRS := $(wildcard port/include/*.h)
+# The save screen's file list: 99 files, not a card's 15 (port/psx/card.c keeps them in seven card files). The
+# count sizes the screen's state (decomp include/ovl_39.h SAVE_FILES), so the header is compiled from a copy with
+# that one line changed, found before the decomp's own (docs/decomp-requests.md R40 asks for an #ifndef there).
+SAVE_FILES := 99
+GEN_HDRS  := $(GEN)/include/ovl_39.h
+PORT_HDRS := $(wildcard port/include/*.h) $(GEN_HDRS)
 # (port/game/ compiles against the decomp's headers: a decomp update that changes a layout rebuilds them)
 DECOMP_HDRS := $(wildcard $(DECOMP)/include/*.h)
 # window_tween.c reimplemented func_80063118 before the decomp matched it; only its PSX comparison test uses it now.
@@ -90,17 +95,22 @@ VERSION_DEFS  := -DVERSION_$(shell echo $(VERSION) | tr a-z A-Z)=1 $(if $(filter
 # PS1 semantics: signed char, no strict aliasing, wrapping overflow; K&R-era C (gcc 2.8) needs gnu89 + permissive.
 DECOMP_CFLAGS := -std=gnu89 -fpermissive -O2 -g -fsigned-char -fno-strict-aliasing -fwrapv \
                  -fno-delete-null-pointer-checks -fno-builtin-memcpy -ffunction-sections -fdata-sections -w \
-                 -I$(DECOMP)/include -Iport/include -include port_prelude.h \
+                 -I$(GEN)/include -I$(DECOMP)/include -Iport/include -include port_prelude.h \
                  $(VERSION_DEFS) \
                  $(addprefix -I,$(wildcard $(DECOMP)/src_equiv/*/)) # their "../src_equiv.h" resolves from here
 PORT_CFLAGS   := -std=gnu17 -O2 -g -fno-strict-aliasing -Wall -Wextra -Wno-unused-parameter -Wno-builtin-declaration-mismatch -ffunction-sections -fdata-sections \
-                 -Iport/include -I$(DECOMP)/include $(VERSION_DEFS)
+                 -Iport/include -I$(GEN)/include -I$(DECOMP)/include $(VERSION_DEFS)
 
 # port/game/ includes the decomp's headers, whose inline helpers call functions declared only for other binaries
 GAME_CFLAGS   := -Wno-error=implicit-function-declaration -Wno-implicit-function-declaration
 
 .PHONY: all 3ds pc decomp-objs extract clean FORCE
 .SECONDARY:
+
+$(GEN)/include/ovl_39.h: $(DECOMP)/include/ovl_39.h Makefile
+	@mkdir -p $(dir $@)
+	@test "$$(grep -c '^#define SAVE_FILES   15 ' $<)" = 1 || { echo "$<: SAVE_FILES is not where the Makefile expects it"; exit 1; }
+	@sed 's/^#define SAVE_FILES   15 /#define SAVE_FILES   $(SAVE_FILES) /' $< > $@
 
 all: 3ds
 

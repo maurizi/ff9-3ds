@@ -1,13 +1,21 @@
-/* Memory cards (libcard / BIOS _card_*, the BIOS card file system): two 128 KB cards, each a raw image in the
- * standard format (<data>/cards/card1.mcr, card2.mcr: what emulators and PS1 card dumps use, so saves move both
- * ways). psx-spx "Memory Card Data Format":
+/* Memory cards (libcard / BIOS _card_*, the BIOS card file system): 128 KB cards, each a raw image in the
+ * standard format (<data>/cards/card1.mcr, card2.mcr, ...: what emulators and PS1 card dumps use, so saves move both
+ * ways).
+ *
+ * The game sees one card, in slot 1, with room for 99 of its files (the save screen's list is that long: the
+ * Makefile's SAVE_FILES; the game numbers its files in two digits, and shows them from 1). It is CARDS card files
+ * end to end, fifteen files each: file n (from 0) is file n % 15 of card n / 15 + 1, under the name the game gives
+ * that number on a card of its own, so every card file is an ordinary FF9 card (card1.mcr: files 1-15, as before
+ * there were more). A card file is made when a file is first saved to it. Slot 2 is an empty card.
+ *
+ * psx-spx "Memory Card Data Format":
  *   block 0: frame 0 "MC" header; frames 1-15 the directory, one 128-byte entry per data block (state 0x51 first
  *   block of a file, 0x52 middle, 0x53 last, 0xA0 free, 0xA1-0xA3 deleted; file size in the first; next block or
  *   0xFFFF; the 20-byte name; an XOR checksum in byte 127); frames 16-35 the broken-sector list; frame 63 "MC".
  *   blocks 1-15: 8 KB of file data each.
  * The game (ovl_39) opens files with FASYNC and reads and writes 128-byte sectors, each completion a SwCARD event
  * (EvSpIOE) it polls with TestEvent; _card_info/_card_load answer on SwCARD, _card_clear on HwCARD. Requests complete
- * at once. A card is loaded on first use, created formatted if its file doesn't exist, and written back when a file
+ * at once. A card is loaded on first use, formatted in memory if its file doesn't exist, and written back when a file
  * is closed or the directory changes. */
 #include <stdint.h>
 #include <stdio.h>
@@ -29,8 +37,13 @@ typedef int s32; /* (not psyq_port.h: its PS1 string declarations clash with <st
 
 void DeliverEvent(unsigned long desc, long spec);
 
-static unsigned char cards[2][CARD_SIZE];
-static int loaded[2], dirty[2];
+#define CARDS 7       /* card files: 99 files, fifteen a card (the seventh holds nine) */
+#define CARD_FILES 15 /* the game's files a card: one a block */
+#define SAVE_SLOTS 99 /* the game's files in all (the Makefile's SAVE_FILES) */
+#define NAME_NUMBER 0x12 /* a save's name: its number's two digits here, the name's last (ovl_39 SAVE_NAME_NUMBER) */
+
+static unsigned char cards[CARDS][CARD_SIZE];
+static int loaded[CARDS], dirty[CARDS];
 
 static unsigned char *frame(int slot, int n) { return cards[slot] + n * FRAME; }
 
@@ -101,15 +114,30 @@ static int flush(int slot) {
     return ok;
 }
 
-/* "bu00:NAME" / "bu10:NAME" -> slot (0/1) and NAME; -1 if not a card path */
-static int parse(const char *path, const char **name) {
-    if (strncmp(path, "bu", 2) || path[4] != ':' || path[3] != '0') return -1;
-    int slot = path[2] == '0' ? 0 : path[2] == '1' ? 1 : -1;
-    if (slot >= 0) {
-        load(slot);
-        *name = path + 5;
+/* whether a file's name is a numbered save's (20 characters, the last two its number) */
+static int numbered(const char *name) {
+    return strnlen(name, 21) == NAME_NUMBER + 2 && name[NAME_NUMBER] >= '0' && name[NAME_NUMBER] <= '9' &&
+           name[NAME_NUMBER + 1] >= '0' && name[NAME_NUMBER + 1] <= '9';
+}
+static void set_number(char *name, int n) {
+    name[NAME_NUMBER] = (char)('0' + n / 10);
+    name[NAME_NUMBER + 1] = (char)('0' + n % 10);
+}
+
+/* "bu00:NAME" -> the card file (0-6) holding the game's file NAME, and the name it has there in local[]; -1 if not
+ * slot 1's path (slot 2, "bu10:", has no files), or a number past the last card */
+static int parse(const char *path, char local[21]) {
+    if (strncmp(path, "bu00:", 5)) return -1;
+    int card = 0;
+    snprintf(local, 21, "%s", path + 5);
+    if (numbered(local)) {
+        int n = (local[NAME_NUMBER] - '0') * 10 + local[NAME_NUMBER + 1] - '0';
+        card = n / CARD_FILES;
+        if (n >= SAVE_SLOTS) return -1;
+        set_number(local, n % CARD_FILES);
     }
-    return slot;
+    load(card);
+    return card;
 }
 
 static int dir_state(int slot, int b) { return frame(slot, b)[0]; }
@@ -134,14 +162,13 @@ long StopCARD(void) { return 1; }
 void _bu_init(void) {}
 
 long _card_info(long chan) {
-    int slot = (chan >> 4) & 1;
-    load(slot);
+    (void)chan;
     DeliverEvent(SW_CARD, EV_SP_IOE);
     return 1;
 }
 
 long _card_load(long chan) {
-    load((chan >> 4) & 1);
+    (void)chan;
     DeliverEvent(SW_CARD, EV_SP_IOE);
     return 1;
 }
@@ -158,10 +185,19 @@ long _card_wait(long chan) {
 }
 
 long _card_format(long chan) {
-    int slot = (chan >> 4) & 1;
-    loaded[slot] = 1;
-    format(slot);
-    return flush(slot); /* (0: not written, as a failed format) */
+    if ((chan >> 4) & 1) return 1; /* (slot 2: nothing to it) */
+    int ok = 1;
+    for (int c = 0; c < CARDS; c++) { /* (the game's one card: every card file that exists, and the first) */
+        char path[256];
+        card_path(path, sizeof path, c);
+        FILE *f = c ? fopen(path, "rb") : NULL;
+        if (c && !f) { loaded[c] = 0; continue; }
+        if (f) fclose(f);
+        loaded[c] = 1;
+        format(c);
+        ok &= flush(c); /* (0: not written, as a failed format) */
+    }
+    return ok;
 }
 
 /* ---- the BIOS card file system: open, lseek, read, write, close, firstfile, nextfile, erase ---------------------- */
@@ -175,8 +211,8 @@ static struct { int used, slot, head; unsigned pos, size; long mode; } fds[4];
 
 long psx_bios_open(const char *name, long mode) {
     name = PSX_PTR(name);
-    const char *file;
-    int slot = parse(name, &file);
+    char file[21];
+    int slot = parse(name, file);
     if (slot < 0) return -1;
     int head = find(slot, file);
     if (mode & FCREAT) {
@@ -296,26 +332,34 @@ typedef struct DirEntry {
 
 static int iter_slot, iter_block;
 
+/* (every card file's files in turn, a numbered save's number as the game's: its card's fifteen after the cards
+ * before it; a save numbered past a card's fifteen, or past the list's end, is not one of the port's: left out) */
 static void *fill_next(DirEntry *d) {
-    for (; iter_block < 16; iter_block++)
-        if (dir_state(iter_slot, iter_block) == 0x51) {
-            const unsigned char *f = frame(iter_slot, iter_block);
-            memset(d, 0, sizeof *d);
-            memcpy(d->name, f + 10, 20);
-            d->attr = 0x51;
-            d->size = (s32)dir_size(iter_slot, iter_block);
-            d->head = iter_block;
-            iter_block++;
-            return d;
-        }
+    for (; iter_slot < CARDS; iter_slot++, iter_block = 1) {
+        load(iter_slot);
+        for (; iter_block < 16; iter_block++)
+            if (dir_state(iter_slot, iter_block) == 0x51) {
+                const unsigned char *f = frame(iter_slot, iter_block);
+                memset(d, 0, sizeof *d);
+                memcpy(d->name, f + 10, 20);
+                if (numbered(d->name)) {
+                    int n = (d->name[NAME_NUMBER] - '0') * 10 + d->name[NAME_NUMBER + 1] - '0';
+                    if (n >= CARD_FILES || iter_slot * CARD_FILES + n >= SAVE_SLOTS) continue;
+                    set_number(d->name, iter_slot * CARD_FILES + n);
+                }
+                d->attr = 0x51;
+                d->size = (s32)dir_size(iter_slot, iter_block);
+                d->head = iter_block;
+                iter_block++;
+                return d;
+            }
+    }
     return NULL;
 }
 
 void *firstfile(char *name, void *dir) {
-    const char *file;
-    int slot = parse(PSX_PTR(name), &file);
-    if (slot < 0) return NULL;
-    iter_slot = slot;
+    if (strncmp(PSX_PTR(name), "bu00:", 5)) return NULL; /* (slot 2: no files) */
+    iter_slot = 0;
     iter_block = 1;
     return fill_next(PSX_PTR(dir));
 }
@@ -327,8 +371,8 @@ s32 psx_bios_nextfile(s32 dir) {
 
 /* B(45h) erase: delete a file (its blocks' states 0xA1-0xA3, as the BIOS leaves them) */
 long psx_bios_erase(const char *name) {
-    const char *file;
-    int slot = parse(PSX_PTR(name), &file);
+    char file[21];
+    int slot = parse(PSX_PTR(name), file);
     int b = slot < 0 ? 0 : find(slot, file);
     if (!b) return 0;
     for (int n = 0; n < 15 && b; n++) {
