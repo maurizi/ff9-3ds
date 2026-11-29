@@ -23,6 +23,7 @@
 #include "port_textcode.h"
 #include "port_buttons.h"
 #include "port_text.h"
+#include "port_settings.h"
 #include "gp0.h"
 #include "psx_display.h"
 
@@ -43,7 +44,8 @@ __attribute__((weak)) unsigned ctr_ui_layer_serial(void) { return ~0u; }
 __attribute__((weak)) void ctr_ui_layer_keep(void) {}
 
 /* the layout: 6 px inside every box, 4 px between them, labels on the boxes' top edges (as the PS1's) */
-static RECT r_head = {4, 4, 312, 24};
+static RECT r_head = {4, 4, 284, 24};
+static RECT r_fast = {292, 4, 24, 24}; /* fast mode on and off: an icon alone (two arrowheads) */
 static RECT r_map = {4, 34, 168, 152};
 static RECT r_party = {176, 34, 140, 152};
 static RECT r_menu = {4, 190, 75, 30};
@@ -116,6 +118,8 @@ s32 evt_updateObjects(void) {
     port_scenario_object_step(); /* (scenario.c: a fixture's placing and talking) */
     port_auction_step(); /* (auction_ui.c: a tapped bid) */
     if (choice_cross) choice_cross = 0, g_msgPadPressed |= BTN_CONFIRM; /* (Cross; Circle in JP) */
+    { void port_boosters_step(void), port_autosave_step(void); port_boosters_step(); port_autosave_step(); } /* (boosters.c:
+                                                              * no random encounters; autosave.c: the world map reached) */
     return evt_updateObjects_game();
 }
 
@@ -129,6 +133,8 @@ static int field_open_menu(void) {
     return 1;
 }
 
+int port_fast_shown(void);
+void port_fast_toggle(void);
 static int inside(const RECT *r, int x, int y) { return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h; }
 
 /* A tap at (x, y) of the bottom screen (its UI starts oy rows down): the PS1 presses it stands for, into seq (at most
@@ -238,6 +244,7 @@ int port_hud_tap(int x, int y, int oy, unsigned *seq, int max) {
         }
         return -1;
     }
+    if (port_fast_shown() && inside(&r_fast, x, y)) { port_fast_toggle(); return -1; }
     if (menu_shown && inside(&r_menu, x, y)) { field_open_menu(); return -1; }
     if (menu_shown && cards_rect && inside(cards_rect, x, y) && max > 0) {
         if (field_open_menu()) cards_pending = 90; /* (the menu, then the card screen: cards_step) */
@@ -445,7 +452,9 @@ void port_dialogue_log(const u8 *text) {
  * a line per LOG_DRAG_STEP pixels. ---- */
 #define LOG_DRAG_STEP 16
 static int drag_base;
+static int options_up(void), options_slide_begin(int x, int y);
 int port_hud_drag_begin(int x, int y) {
+    if (options_up()) return options_slide_begin(x, y) ? 3 : 0; /* (3: a slider's, touch.c) */
     if (!log_shown || !inside(&r_logbox, x, y) || (log_scroll && inside(&r_tail, x, y))) return 0;
     drag_base = log_scroll;
     return 1;
@@ -457,48 +466,168 @@ void port_hud_drag(int dy) {
 
 /* the log in the middle area, newest at the bottom (log_scroll lines back) */
 /* ---- the port's options (settings.c), a page in the log's place: OPTIONS from the log view ---- */
-__attribute__((weak)) int port_setting_get(int k) { (void)k; return 0; }
-__attribute__((weak)) void port_setting_set(int k, int v) { (void)k; (void)v; }
-/* (a setting this machine has no use for: its row is shown dim with the reason, and nothing changes it) */
-__attribute__((weak)) int port_setting_available(int k) { (void)k; return 1; }
-static const struct { const char *name; int n; const char *choice[3]; } opts[] = {
-    {TX("3D DEPTH", "EFECTO 3D", "EFFETTO 3D", "3D TIEFE", "EFFET 3D", "3D@\xC9\xC2\xD6\xBB"), 3, {TX("LOW", "BAJO", "BASSO", "NIEDRIG", "BASSE", "@\xD6\xDC\xB2"), TX("NORMAL", "NORMAL", "NORMALE", "NORMAL", "NORMALE", "@\xCC\xC2\xB3"), TX("HIGH", "ALTO", "ALTO", "HOCH", "HAUTE", "@\xC2\xD6\xB2")}},
-    {TX("TOP SCREEN", "PANTALLA SUP.", "SCHERMO SUP.", "OBERER BS", "ECRAN HAUT", "@\xB3\xB4\xB6\xDE\xD2\xDD"), 2, {TX("FIT", "AJUSTAR", "ADATTA", "ANPASSEN", "ADAPTE", "\xCC\xA8\xAF\xC4"), TX("SHARP", "N#ITIDO", "NITIDO", "SCHARF", "NET", "\xBC\xAC\xB0\xCC\xDF")}},
-    {TX("VOICES", "VOCES", "VOCI", "STIMMEN", "VOIX", "\xCE\xDE\xB2\xBD"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
+#define OPT_SLIDER 101 /* (as a row's number of choices: a slider, 0-100) */
+static const struct { int set; const char *name; int n; const char *choice[5]; } opts[] = {
+    /* (whether the fast forward button is on the bottom screen: the button itself turns fast forward on and off) */
+    {SET_FASTBTN, TX("FAST FORWARD", "AVANCE R#APIDO", "AVANTI VELOCE", "VORSPULEN", "AVANCE RAPIDE", "@\xCA\xD4\xB5\xB8\xD8"), 2, {TX("HIDE", "OCULTAR", "NASCONDI", "AUS", "CACHER", "@\xB6\xB8\xBD"), TX("SHOW", "MOSTRAR", "MOSTRA", "ZEIGEN", "AFFICHER", "@\xD0\xBE\xD9")}},
+    {SET_AUTOSAVE, TX("AUTO SAVE", "AUTOGUARDADO", "AUTOSALVA", "AUTOSPEICHERN", "SAUVEG. AUTO", "\xB5\xB0\xC4\xBE\xB0\xCC\xDE"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
+    {SET_BUBBLES, TX("FIELD ICONS", "ICONOS", "ICONE", "SYMBOLE", "ICONES", "\xB1\xB2\xBA\xDD"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
+    {SET_TURBO, TX("TURBO TEXT", "TEXTO TURBO", "TESTO TURBO", "TURBOTEXT", "TEXTE TURBO", "\xC0\xB0\xCE\xDE"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
+    {SET_DEPTH, TX("3D DEPTH", "EFECTO 3D", "EFFETTO 3D", "3D TIEFE", "EFFET 3D", "3D@\xC9\xC2\xD6\xBB"), 3, {TX("LOW", "BAJO", "BASSO", "NIEDRIG", "BASSE", "@\xD6\xDC\xB2"), TX("NORMAL", "NORMAL", "NORMALE", "NORMAL", "NORMALE", "@\xCC\xC2\xB3"), TX("HIGH", "ALTO", "ALTO", "HOCH", "HAUTE", "@\xC2\xD6\xB2")}},
+    {SET_SHARP, TX("TOP SCREEN", "PANTALLA SUP.", "SCHERMO SUP.", "OBERER BS", "ECRAN HAUT", "@\xB3\xB4\xB6\xDE\xD2\xDD"), 2, {TX("FIT", "AJUSTAR", "ADATTA", "ANPASSEN", "ADAPTE", "\xCC\xA8\xAF\xC4"), TX("SHARP", "N#ITIDO", "NITIDO", "SCHARF", "NET", "\xBC\xAC\xB0\xCC\xDF")}},
+    {-1, NULL, 0, {NULL}},
+    {-1, NULL, 0, {NULL}},
+    {SET_MUSIC, TX("MUSIC", "M#USICA", "MUSICA", "MUSIK", "MUSIQUE", "BGM"), OPT_SLIDER, {NULL}},
+    {SET_SOUND, TX("SOUND FX", "EFECTOS", "EFFETTI", "EFFEKTE", "EFFETS", "SE"), OPT_SLIDER, {NULL}},
+    {SET_MOVIE, TX("MOVIES", "V#IDEOS", "FILMATI", "FILME", "FILMS", "\xD1\xB0\xCB\xDE\xB0"), OPT_SLIDER, {NULL}},
+    {SET_VOICES, TX("VOICES", "VOCES", "VOCI", "STIMMEN", "VOIX", "\xCE\xDE\xB2\xBD"), OPT_SLIDER, {NULL}},
+    {SET_NOENC, TX("NO BATTLES", "SIN COMBATES", "NO SCONTRI", "KEINE K\"AMPFE", "SANS COMBATS", "\xB4\xDD\xB6\xB3\xDD\xC4@\xC5\xBC"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
+    {SET_9999, TX("DAMAGE 9999", "GOLPE 9999", "DANNI 9999", "SCHADEN 9999", "DEGATS 9999", "9999\xC0\xDE\xD2\xB0\xBC\xDE"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
+    {SET_ASSIST, TX("BATTLE ASSIST", "ASISTENCIA", "ASSISTENZA", "KAMPFHILFE", "ASSISTANCE", "\xB1\xBC\xBD\xC4"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
+    {-1, NULL, 0, {NULL}},
 };
+static const char *const opt_pages[] = {TX("GAME", "JUEGO", "GIOCO", "SPIEL", "JEU", "\xB9\xDE\xB0\xD1"), TX("SCREEN", "PANTALLA", "SCHERMO", "BILD", "ECRAN", "@\xB6\xDE\xD2\xDD"), TX("SOUND", "SONIDO", "SUONO", "TON", "SON", "\xBB\xB3\xDD\xC4\xDE"), TX("BOOSTERS", "AYUDAS", "AIUTI", "HILFEN", "AIDES", "\xCC\xDE\xB0\xBD\xC4")};
+#define OPT_ROWS 4 /* rows a page (opts[]: a page's four in a row, -1 an empty one) */
+#define OPT_PAGES ((int)(sizeof opt_pages / sizeof opt_pages[0]))
 static void bar_mark(int x, int y, int w, int h) { /* a small bright bar (as the battle screen marks a target) */
     u32 *p = (u32 *)g_primPtr;
     p[0] = 3u << 24; p[1] = 0x6040E0F8u; p[2] = (u32)x | (u32)y << 16; p[3] = (u32)w | (u32)h << 16;
     addPrim(&g_ot[2], p);
     g_primPtr = (u8 *)(p + 4);
 }
-static RECT opt_rect(int row, int c) { RECT r = {(s16)(112 + c * 66), (s16)(64 + row * 36), 60, 28}; return r; }
-static int opt_row; /* the row the D-pad is on (the panel by buttons: port_pad_filter) */
+/* fast forward's button: two arrowheads, pale while it is off and lit while it is on (the field's here, the battle's
+ * in battle_ui.c, the world map's in world_navi.c); not there with the options' FAST FORWARD at HIDE */
+int port_fast_shown(void) { return port_setting_get(SET_FASTBTN); }
+void port_fast_icon(RECT *r, int box) {
+    const u32 col = port_setting_get(SET_FAST) ? 0x2040E0F8u : 0x20B0B0B0u;
+    for (int i = 0; i < 2; i++) {
+        u32 *p = (u32 *)g_primPtr;
+        const int x = r->x + r->w / 2 - 7 + i * 7, y = r->y + r->h / 2 - 5;
+        p[0] = 4u << 24; p[1] = col;
+        p[2] = (u32)x | (u32)y << 16; p[3] = (u32)x | (u32)(y + 10) << 16; p[4] = (u32)(x + 7) | (u32)(y + 5) << 16;
+        addPrim(&g_ot[2], p);
+        g_primPtr = (u8 *)(p + 5);
+    }
+    win_drawBox(r, box, 2);
+}
+/* A small dim SAVING in the picture's top right corner, on the top screen, while an auto-save has just been taken
+ * (autosave.c): drawn with the game's windows (ui_split.c win_drawAll, into the frame's own packets), which in a
+ * field and on the world map stay on the top screen over the scene; held back while the scene is still loading or
+ * fading in, so its two seconds or so are of the scene in view. Clear of every button, and the same place in both.
+ * (Not top_hud's list: that one is walked as a scene of its own, which a menu's paused scene allows and the world
+ * map's running one does not.) */
+int port_autosave_recent(void);
+static int field_ready; /* (defined below, with the field's loading) */
+void port_saving_label(void) {
+    static const char saving[] = TX("SAVING", "GUARDANDO", "SALVATAGGIO", "SPEICHERN", "SAUVEGARDE", "\xBE\xB0\xCC\xDE");
+    const int mode = g_gameState->mode;
+    if ((mode != 1 && mode != 3) || port_menu_state() || (mode == 1 && !field_ready) || fade_isBusy()) return;
+    if (port_autosave_recent()) ui_drawLabel(320 - 10 - ui_measureLabel((u8 *)saving), 10, 1, (s32)saving, 2);
+}
+void port_fast_toggle(void) { port_setting_set(SET_FAST, !port_setting_get(SET_FAST)); }
+static int opt_page, opt_row; /* the page shown, and the row the D-pad is on (the panel by buttons: port_pad_filter) */
+static RECT r_optprev = {150, 38, 32, 20}, r_optnext = {186, 38, 32, 20}; /* the pages, either way (L and R) */
+static const typeof(opts[0]) *opt_at(int row) { return &opts[opt_page * OPT_ROWS + row]; }
+static int opt_usable(int row) { return opt_at(row)->set >= 0 && port_setting_available(opt_at(row)->set); }
+#define OPT_X 124 /* the choices: from here, OPT_W wide (the names left of them, after the hand's place) */
+#define OPT_W 192
+static RECT opt_rect(int row, int c) {
+    int n = opt_at(row)->n, w = n > 3 ? OPT_W / n : OPT_W / 3;
+    RECT r = {(s16)(OPT_X + c * w), (s16)(62 + row * 31), (s16)(w - 6), 26};
+    return r;
+}
+/* a slider's track (the stylus sets the value along it; its row is taller than the track drawn, for the finger) */
+static RECT slider_rect(int row) {
+    RECT r = {OPT_X + 6, (s16)(62 + row * 31), OPT_W - 54, 26};
+    return r;
+}
+static void fill_rect(int x, int y, int w, int h, u32 rgb) {
+    u32 *p = (u32 *)g_primPtr;
+    if (w <= 0) return;
+    p[0] = 3u << 24; p[1] = 0x60000000u | rgb; p[2] = (u32)x | (u32)y << 16; p[3] = (u32)w | (u32)h << 16;
+    addPrim(&g_ot[2], p);
+    g_primPtr = (u8 *)(p + 4);
+}
+/* The stylus on a slider: 1 with its row taken (options_slide_begin, from the touch down), then the value follows
+ * the stylus (port_hud_slide) and is marked for the file when it lifts (port_hud_slide_end). */
+static int slide_row = -1;
+static int slider_value(const RECT *t, int x) {
+    int v = ((x - t->x) * 100 + t->w / 2) / t->w;
+    return v < 0 ? 0 : v > 100 ? 100 : v;
+}
+static int options_slide_begin(int x, int y) {
+    for (int i = 0; i < OPT_ROWS; i++) {
+        RECT t = slider_rect(i), hit = {(s16)(t.x - 8), t.y, (s16)(t.w + 16), t.h};
+        if (opt_at(i)->n != OPT_SLIDER || !opt_usable(i) || !inside(&hit, x, y)) continue;
+        slide_row = opt_row = i;
+        port_setting_put(opt_at(i)->set, slider_value(&t, x));
+        return 1;
+    }
+    return 0;
+}
+void port_hud_slide(int x) {
+    if (slide_row < 0) return;
+    RECT t = slider_rect(slide_row);
+    port_setting_put(opt_at(slide_row)->set, slider_value(&t, x));
+}
+void port_hud_slide_end(void) {
+    if (slide_row < 0) return;
+    slide_row = -1;
+    port_settings_save();
+    snd_playSe(SE_CURSOR); /* (at the new volume, when it is the sound effects') */
+}
 static void opt_step(int d) { /* to the next row there is something to set on */
-    for (int i = 0; i < 3; i++) {
-        opt_row = (opt_row + 3 + d) % 3;
-        if (port_setting_available(opt_row)) return;
+    for (int i = 0; i < OPT_ROWS; i++) {
+        opt_row = (opt_row + OPT_ROWS + d) % OPT_ROWS;
+        if (opt_usable(opt_row)) return;
     }
 }
+static void opt_turn(int d) {
+    opt_page = (opt_page + OPT_PAGES + d) % OPT_PAGES;
+    opt_row = 0;
+    snd_playSe(SE_CURSOR);
+}
 static void draw_options(void) {
-    static const u8 label[] = TX("OPTIONS", "OPCIONES", "OPZIONI", "OPTIONEN", "OPTIONS", "\xB5\xCC\xDF\xBC\xAE\xDD");
     RECT box = r_logbox;
-    ui_drawLabel(box.x + 8, box.y - 3, 2, (s32)label, 0);
-    if (!port_setting_available(opt_row)) opt_step(1);
-    for (int i = 0; i < 3; i++) {
-        ui_drawLabel(box.x + 10, 64 + i * 36 + 11, 2, (s32)opts[i].name, i == opt_row ? 0 : 2);
-        if (!port_setting_available(i)) {
+    ui_drawLabel(box.x + 8, box.y - 3, 2, (s32)opt_pages[opt_page], 0);
+    ui_drawSprite(r_optprev.x + 8, r_optprev.y + 4, 1, UI_SPRITE_L1, 0); /* (L1 and R1: the 3DS's L and R) */
+    win_drawBox(&r_optprev, 1, 2);
+    ui_drawSprite(r_optnext.x + 8, r_optnext.y + 4, 1, UI_SPRITE_R1, 0);
+    {
+        char n[] = "1/1"; /* the page, of how many */
+        n[0] = (char)('1' + opt_page), n[2] = (char)('0' + OPT_PAGES);
+        ui_drawSmallDigits(box.x + box.w - 10 - text_measureDigits((u8 *)n), box.y + 8, 2, (u8 *)n, 0); /* (the label font has no slash) */
+    }
+    win_drawBox(&r_optnext, 1, 2);
+    if (!opt_usable(opt_row)) opt_step(1);
+    for (int i = 0; i < OPT_ROWS; i++) {
+        const typeof(opts[0]) *o = opt_at(i);
+        if (o->set < 0) continue;
+        RECT r0 = opt_rect(i, 0);
+        ui_drawLabel(box.x + 26, r0.y + 10, 2, (s32)o->name, i == opt_row ? 0 : 2);
+        if (!port_setting_available(o->set)) {
             static const char why[] = TX("NEW 3DS ONLY", "SOLO NEW 3DS", "SOLO NEW 3DS", "NUR NEW 3DS", "NEW 3DS SEULEMENT", "New 3DS@\xC9\xD0");
-            RECT r = opt_rect(i, 0);
-            ui_drawLabel(r.x + 8, r.y + 11, 2, (s32)why, 2);
+            ui_drawLabel(r0.x + 8, r0.y + 10, 2, (s32)why, 2);
             continue;
         }
-        if (i == opt_row) ui_drawSprite(box.x + 2, 64 + i * 36 + 9, 2, 1, 0); /* (the hand: where the D-pad is) */
-        int v = port_setting_get(i);
-        for (int c = 0; c < opts[i].n; c++) {
+        if (i == opt_row) ui_drawSprite(box.x + 2, r0.y + 8, 2, 1, 0); /* (the hand: where the D-pad is) */
+        int v = port_setting_get(o->set);
+        if (o->n == OPT_SLIDER) {
+            /* the knob, the filled part and the track under them, and the value */
+            RECT t = slider_rect(i);
+            int kx = t.x + v * t.w / 100;
+            char num[4];
+            fill_rect(kx - 4, t.y + 2, 8, t.h - 4, 0xE8E8E8);
+            fill_rect(t.x, t.y + t.h / 2 - 3, kx - t.x, 6, 0x40E0F8);
+            fill_rect(t.x, t.y + t.h / 2 - 3, t.w, 6, 0x303030);
+            num[0] = (char)(v >= 100 ? '1' : ' '), num[1] = (char)(v >= 10 ? '0' + v / 10 % 10 : ' '), num[2] = (char)('0' + v % 10), num[3] = 0;
+            ui_drawSmallDigits(t.x + t.w + 12, t.y + 8, 2, (u8 *)num, 0);
+            continue;
+        }
+        for (int c = 0; c < o->n; c++) {
             RECT r = opt_rect(i, c);
-            int w = ui_measureLabel((u8 *)opts[i].choice[c]);
-            ui_drawLabel(r.x + (r.w - w) / 2, r.y + 11, 2, (s32)opts[i].choice[c], c == v ? 0 : 2);
+            int w = ui_measureLabel((u8 *)o->choice[c]);
+            ui_drawLabel(r.x + (r.w - w) / 2, r.y + 10, 2, (s32)o->choice[c], c == v ? 0 : 2);
             if (c == v) bar_mark(r.x + 3, r.y + 6, 3, r.h - 12); /* (the chosen one) */
             win_drawBox(&r, 3, 2);
         }
@@ -506,10 +635,12 @@ static void draw_options(void) {
     win_drawBox(&box, 3, 2);
 }
 static int options_tap(int x, int y) {
-    for (int i = 0; i < 3; i++)
-        for (int c = 0; c < opts[i].n && port_setting_available(i); c++) {
+    if (inside(&r_optprev, x, y)) { opt_turn(-1); return 1; }
+    if (inside(&r_optnext, x, y)) { opt_turn(1); return 1; }
+    for (int i = 0; i < OPT_ROWS; i++)
+        for (int c = 0; opt_usable(i) && opt_at(i)->n != OPT_SLIDER && c < opt_at(i)->n; c++) {
             RECT r = opt_rect(i, c);
-            if (inside(&r, x, y)) { port_setting_set(i, c); snd_playSe(SE_CURSOR); return 1; }
+            if (inside(&r, x, y)) { opt_row = i; port_setting_set(opt_at(i)->set, c); snd_playSe(SE_CURSOR); return 1; }
         }
     return 0;
 }
@@ -518,7 +649,10 @@ static int options_tap(int x, int y) {
 int port_title_cursor(void), port_title_has_save(void);
 void port_title_choose(int choice);
 static int title_opts; /* OPTIONS shown in place of the choices */
-static RECT r_tnew = {40, 40, 240, 44}, r_tcont = {40, 92, 240, 44}, r_topt = {40, 156, 240, 32};
+int port_title_options_open(void) { return title_opts; } /* (title_ui.c: the title's idle count waits) */
+int port_autosave_present(void);
+/* (CONTINUE: the auto-save; NEW GAME; LOAD GAME: the PS1's CONTINUE; OPTIONS) */
+static RECT r_tauto = {40, 28, 240, 38}, r_tnew = {40, 72, 240, 38}, r_tcont = {40, 116, 240, 38}, r_topt = {40, 164, 240, 28};
 static void title_button(RECT *r, const char *label, int on, int dim) {
     int w = ui_measureLabel((u8 *)label);
     ui_drawLabel(r->x + (r->w - w) / 2, r->y + (r->h - 6) / 2, 2, (s32)label, dim ? 2 : 0);
@@ -586,16 +720,22 @@ void port_label_widths(void) {
 #endif
 
 static void draw_title(void) {
+#ifdef NUI_DEBUG
+    /* PC: FF9_OPTS=PAGE shows the title's options panel on that page (the PC build has no touch screen to open it) */
+    { static int once; const char *e = once++ ? NULL : getenv("FF9_OPTS"); if (e) title_opts = 1, opt_page = (e[0] - '0') % OPT_PAGES; }
+#endif
     if (title_opts) {
         draw_options();
         title_button(&r_log, TX("BACK", "ATR#AS", "INDIETRO", "ZUR\"UCK", "RETOUR", "@\xD3\xC4\xDE\xD9"), 0, 0);
         return;
     }
     int cur = port_title_cursor();
+    RECT *ro = &r_topt;
+    title_button(&r_tauto, TX("CONTINUE", "CONTINUAR", "CONTINUA", "FORTSETZEN", "CONTINUER", "\xBA\xDD\xC3\xA8\xC6\xAD\xB0"), cur == 2, !port_autosave_present());
     title_button(&r_tnew, TX("NEW GAME", "NUEVA PARTIDA", "NUOVA PARTITA", "NEUES SPIEL", "NOUVELLE PARTIE", "\xC6\xAD\xB0\xB9\xDE\xB0\xD1"), cur == 0, 0);
-    title_button(&r_tcont, TX("CONTINUE", "CONTINUAR", "CONTINUA", "FORTSETZEN", "CONTINUER", "\xBA\xDD\xC3\xA8\xC6\xAD\xB0"), cur == 1, !port_title_has_save());
-    title_button(&r_topt, TX("OPTIONS", "OPCIONES", "OPZIONI", "OPTIONEN", "OPTIONS", "\xB5\xCC\xDF\xBC\xAE\xDD"), 0, 0);
-    ui_drawSprite(r_topt.x + 8, r_topt.y + 9, 2, 6, 0); /* (Square: Y) */
+    title_button(&r_tcont, TX("LOAD GAME", "CARGAR PARTIDA", "CARICA PARTITA", "SPIEL LADEN", "CHARGER PARTIE", "\xDB\xB0\xC4\xDE"), cur == 1, !port_title_has_save());
+    title_button(ro, TX("OPTIONS", "OPCIONES", "OPZIONI", "OPTIONEN", "OPTIONS", "\xB5\xCC\xDF\xBC\xAE\xDD"), 0, 0);
+    ui_drawSprite(ro->x + 8, ro->y + (ro->h - 14) / 2, 2, 6, 0); /* (Square: Y) */
 }
 static int title_tap(int x, int y) {
     if (title_opts) {
@@ -603,7 +743,8 @@ static int title_tap(int x, int y) {
         else options_tap(x, y);
         return 1;
     }
-    if (inside(&r_tnew, x, y)) port_title_choose(0);
+    if (inside(&r_tauto, x, y)) port_title_choose(2);
+    else if (inside(&r_tnew, x, y)) port_title_choose(0);
     else if (inside(&r_tcont, x, y)) port_title_choose(1);
     else if (inside(&r_topt, x, y)) { title_opts = 1; snd_playSe(SE_CURSOR); }
     return 1;
@@ -637,14 +778,32 @@ static int config_overlay_tap(int x, int y) {
     return 0;
 }
 
+/* (boosters.c: no fast forward while the log or the options are up: three steps to a drawn frame leave the panel a
+ * third of its frames and the stylus a third of its answers, on an Old 3DS already at full load) */
+int port_hud_panel_up(void) { return log_on; }
+/* whether the options page is what the bottom screen shows (the title's, the Config screen's, the log's) */
+static int options_up(void) {
+    if (!g_gameState || !g_gameState->gameData) return 0;
+    if (title_opts) return g_gameState->mode == 0 && port_title_live();
+    if (cfg_opts) return config_open();
+    return log_on && opts_on;
+}
+
 /* The options panel by buttons (the title's, the Config screen's, the log's): Y opens it on the title and the Config
  * screen; while it is up the D-pad picks a row and changes its setting, B or Y closes it, and the game gets no buttons
  * (a button still held as it closes is kept from the game until released, so B doesn't also back out of the screen). */
 static unsigned pad_prev, pad_swallow;
 static void set_opt(int row, int dir) {
-    int v = port_setting_get(row) + dir;
-    if (v < 0 || v >= opts[row].n || !port_setting_available(row)) return;
-    port_setting_set(row, v);
+    if (!opt_usable(row)) return;
+    int v = port_setting_get(opt_at(row)->set) + dir;
+    if (opt_at(row)->n == OPT_SLIDER) { /* (a slider by the D-pad: tenths) */
+        v -= dir;
+        v = dir < 0 ? (v - 1) / 10 * 10 : v / 10 * 10 + 10;
+        if (v < 0) v = 0;
+        if (v > 100) v = 100;
+    }
+    if (v < 0 || v >= opt_at(row)->n) return;
+    port_setting_set(opt_at(row)->set, v);
     snd_playSe(SE_CURSOR);
 }
 unsigned int port_pad_filter(unsigned int b) {
@@ -658,6 +817,8 @@ unsigned int port_pad_filter(unsigned int b) {
         if (pressed & 0x0040) opt_step(1), snd_playSe(SE_CURSOR);
         if (pressed & 0x0080) set_opt(opt_row, -1);
         if (pressed & 0x0020) set_opt(opt_row, +1);
+        if (pressed & 0x0400) opt_turn(-1);
+        if (pressed & 0x0800) opt_turn(1);
         if (pressed & (0x2000 | 0x8000)) { *open = 0; snd_playSe(SE_CANCEL); pad_swallow = b; }
         return 0;
     }
@@ -866,6 +1027,7 @@ static unsigned field_serial, field_frames; /* loads so far; frames since the la
 void port_field_entering(int field) {
     field_ready = 0;
     port_scenario_field_entering(field);
+    { void port_autosave_field(int); port_autosave_field(field); } /* (autosave.c) */
 }
 void port_field_ready(int field) {
     /* (after a battle, its framebuffers black before its first frame: the battle drew 218 of their 224 lines, and the
@@ -978,6 +1140,7 @@ static void draw(void) {
         }
     }
 
+    if (port_fast_shown()) port_fast_icon(&r_fast, 3);
     menu_shown = menu_allowed();
     if (menu_shown) button(&r_menu, menu, NULL);
     cards_rect = NULL;
@@ -1113,6 +1276,7 @@ void port_bottom_hud(void) {
     if (g_gameState && g_gameState->gameData) cards_step();
     if (g_gameState && g_gameState->gameData && g_gameState->gameData->font) top_hud();
     if (!g_gameState || !g_gameState->gameData) return;
+    if (!options_up()) port_settings_flush(); /* (the options' changes, written as the panel closes: not each one) */
     if (!config_open()) cfg_opts = 0;
     else if (g_gameState->gameData->font) { config_overlay(); return; }
 

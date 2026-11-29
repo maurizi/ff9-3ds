@@ -95,6 +95,15 @@ void plat_vsync_begin(unsigned int n) {
     vsync_owed = n;
 }
 
+/* whether the next virtual frame's VBlank has already passed (plat_wait_frame would not wait for it): irq.c's VSync */
+int plat_frame_late(void) {
+#ifndef PORT_SOFT_PRESENT
+    return (s32)(C3D_FrameCounter(0) - next_vblank) > 0;
+#else
+    return 0;
+#endif
+}
+
 /* Watchdog: the main loop marks where it is (ctr_where) and counts its frames; a thread on another core logs the mark
  * and the frame when a frame hasn't ended for 3 seconds (a hang on hardware: where the game is stuck, even when the
  * HOME button no longer answers) */

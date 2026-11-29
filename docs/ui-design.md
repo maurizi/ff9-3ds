@@ -44,14 +44,49 @@ item is marked **[done]**, **[partial]** (what is missing follows) or **[todo]**
     changes (doors, bridges) not yet]**
 
 ## Options
-- The port's settings: 3D depth (low / normal / high, on top of the slider), top screen (fit: scaled to the screen's
-  height; sharp: the PS1's pixels 1:1), voices (on / off). Kept in sdmc:/3ds/ff9/settings.cfg (port/3ds/settings.c).
+- The port's settings, in four pages (L / R or the two buttons at the top turn them, the page and how many at the
+  top right, "1/4"; a row's name starts right of the hand that marks the D-pad's row; port/game/field_hud.c draws them,
+  port/psx/settings.c keeps them in the data folder's settings.cfg, port_settings.h lists them). **[done]**
+  - **Game**: fast forward (hide / show, hidden until asked for: whether its button is on the bottom screen, not whether it is on; as
+    Memoria's speed mode: three of the game's frames for each one drawn, in fields, battles
+    and on the world map, so the picture keeps its pace and the game goes three times as fast where the machine can
+    run three steps in the time (an Old 3DS in Alexandria: nearly twice, in the emulator at its speed); sound, the
+    play time and movies stay in real time; menus and pauses are not stepped; the battle swirl under half as long:
+    its fade-out is kept whole), auto save (below), field icons (the ! and ? over the player), turbo text (as
+    Memoria's turbo dialogue: a window waiting for the button is answered at once; not a question's).
+    Fast forward is turned on and off by its button alone, an icon (two arrowheads, pale while off, lit while
+    on): top right of the field screen and of the world map's (in the margin beside the map), top left of the
+    battle screen. Touch only: no button chord. Whether it is on is the session's: never kept in settings.cfg or
+    in a save, and off again at the title, so a game started or loaded (the auto-save too) begins at normal speed.
+  - **Screen**: 3D depth (low / normal / high, on top of the slider; a New 3DS's), top screen (fit: scaled to the
+    screen's height; sharp: the PS1's pixels 1:1).
+  - **Sound**: music, sound effects, movies and voices, a slider each, 0-100 with the number beside it: the stylus
+    sets the value where it goes down and drags it (the file is written when the panel closes, as for every option: an SD write stalls an Old 3DS), the D-pad steps by tens
+    (voices at 0: no voice pack is looked for). A settings.cfg from when they were five steps is read as 0-100.
+  - **Boosters** (the PC releases' cheats; all off unless set): no random encounters, the party's attacks deal 9999,
+    battle assistance (the party's HP, MP and ATB kept full, Trance for whoever can have it).
   Three ways in: the title screen's OPTIONS button; 3DS OPTIONS beside the Config screen's title (the panel over the
-  screen, BACK returns); the field screen's LOG view, OPTIONS in the log's place. **[done]**
+  screen, BACK returns); the field screen's LOG view, OPTIONS in the log's place.
+- Not options, and why: smoothed textures (the texture cache packs PS1 pages edge to edge, and their texels carry
+  the PS1's transparency: filtering bleeds neighbours and fringes edges); a farther world map view (the game keeps
+  about 8x8 cells of terrain loaded and draws 16-17 blocks: farther needs its chunk buffers moved and grown, and its
+  curvature changed, not a constant).
+- **Auto save** (port/game/autosave.c; off until turned on): the game as it is on entering a field, or on reaching the world map from one,
+  in the save folder's autosave.bin; the memory cards are not touched. The title's CONTINUE starts from it, as the
+  PC release's does (no list, no question; dim, with the buzzer, when there is none), and it is not in LOAD GAME's
+  file list. While one is taken a small dim SAVING shows for two or three seconds in the top right
+  corner of the top screen's picture, clear of every button, in fields and on the world map alike (drawn with the
+  game's windows, which stay on the top screen there; not the menus' top-screen list, which needs the scene paused). The game starts from it at the way in to that field (a field's save holds no position, the game's own
+  neither), or where the party stood on the world map. A field resumed after a battle or the card game is no entry.
+  The song the field was walked into with is kept too (the game's save keeps none: a Moogle's field starts its own)
+  and given back as the game gives back a suspended song, since many fields only go on with what was playing and do
+  not even list it among their files (56 of disc 1's fields started silent without this).
+  **[done; PC: field and world round trips, the 56 fields; Azahar: the title's button, Dali and the Ice Cavern]**
+- The title's count to the attract images (21 s) waits while the options are up in place of its choices.
 
 ## Title
 - **Top**: the title picture and logo only (the PS1's NEW GAME / CONTINUE and hand are not drawn there). **Bottom**:
-  NEW GAME, CONTINUE (dim with no save) and OPTIONS as large buttons, the D-pad's choice marked; a tap acts directly
+  NEW GAME, CONTINUE (the auto-save; dim with none; where the hand starts when there is one), NEW GAME, LOAD GAME (the PS1's CONTINUE: the memory card's file list; dim with no card) and OPTIONS as large buttons, the D-pad's choice marked; a tap acts directly
   (the game's cursor set, its own decide). **[done: port/game/title_ui.c]**
 
 ## Dialogue

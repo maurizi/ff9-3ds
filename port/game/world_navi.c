@@ -40,7 +40,11 @@ static void place_pos(int page, int i, int *x, int *y) {
 }
 
 /* A tap on the bottom-screen map at (x, y) of its 320x224: near a place found, its name; elsewhere, the zoom. */
+static RECT r_fast = {292, 4, 24, 24};
 int port_world_tap(int x, int y) {
+    void port_fast_toggle(void);
+    int port_fast_shown(void);
+    if (port_fast_shown() && x >= r_fast.x && x < r_fast.x + r_fast.w && y >= r_fast.y && y < r_fast.y + r_fast.h) { port_fast_toggle(); return 1; }
     int page = g_worldNaviPage, best = -1, bd = 14 * 14;
     for (int i = 0; i < 64; i++) {
         if (!place_known(page, i)) continue;
@@ -180,6 +184,20 @@ void o0c_wm_naviDraw(void) {
         }
         /* a place a tap named: its name in a box by it, drawn with the game's text code into the world's own frame
          * (its packets a range of their own: not zoomed) */
+        { /* fast mode's button (field_hud.c's icon) in the margin beside the map, a range of its own as the name's */
+            void port_fast_icon(RECT *r, int box);
+            int port_fast_shown(void);
+            u32 *saved_ot = g_ot;
+            u8 *saved_prim = g_primPtr;
+            g_ot = (u32 *)g_worldOt[*g_worldBufIndex];
+            g_primPtr = (u8 *)g_worldPrimPtr;
+            if (port_fast_shown()) port_fast_icon(&r_fast, 2); /* (an auto-save just taken, under the button: field_hud.c) */
+            s32 lo2 = g_worldPrimPtr;
+            g_worldPrimPtr = (s32)g_primPtr;
+            g_ot = saved_ot;
+            g_primPtr = saved_prim;
+            port_bottom_packets((const void *)lo2, (const void *)g_worldPrimPtr);
+        }
         int px, py;
         const u8 *name = port_world_place_name(&px, &py);
         if (name) {

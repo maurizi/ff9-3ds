@@ -306,6 +306,12 @@ void psx_frame(void) {
  * the PS1 the counter moves in real time while code spins on it (func_800B2C80 in the field loader waits that
  * way); here virtual time only moves at frame boundaries, so a long run of polls stands in for that time. */
 __attribute__((weak)) void plat_vsync_begin(unsigned int frames) { (void)frames; }
+/* 1 while the game's frame is one of fast mode's undrawn steps (port/game/boosters.c): its waits take no time (no
+ * VBlank passes: the sound, made a VBlank's worth each, the clock and the disc stay in real time) and what it sends
+ * to the GPU is left out (gpu.c). */
+int port_frame_skipped;
+/* whether real time is already past the end of the next virtual VBlank (it would not be waited for): platform.c */
+__attribute__((weak)) int plat_frame_late(void) { return 0; }
 
 long VSync(long mode) {
     if (mode < 0) {
@@ -314,6 +320,18 @@ long VSync(long mode) {
     }
     if (mode == 1) {
         return 0;
+    }
+    if (port_frame_skipped) {
+        /* (no wait. But where the steps took longer than the VBlanks the drawn frame waits for, the VBlanks that have
+         * really passed are counted here, up to the game's own number, or the sound would fall behind real time) */
+        unsigned int n = mode == 0 ? 1 : (unsigned int)mode, ran = 0;
+        while (ran < n && plat_frame_late()) {
+            port_frame_skipped = 0;
+            psx_frame();
+            port_frame_skipped = 1;
+            ran++;
+        }
+        return (long)n * 263;
     }
     unsigned int want = mode == 0 ? 1 : (unsigned int)mode;
     unsigned int start = shown;

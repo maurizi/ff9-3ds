@@ -1,6 +1,8 @@
 # Decomp functions the port wraps: renamed in the one object that defines them (names as linked, after the overlay
 # prefix), so the port defines the original name, every caller reaches the port's, and the port can still call the
 # game's version under the new name. Lines: object (as under nsobj/), old name, new name.
+# Only callers in other objects, and tables of function pointers, reach the port's: a call from the function's own
+# source file is bound inside the object and still runs the game's. For those, patch the call (config/patches.txt).
 # Battle model packets: port/game/mesh_native.c draws them natively when the hybrid renderer takes them.
 src_equiv/ovl_0b/mesh_packets o0b_btl_drawMesh o0b_btl_drawMesh_packets
 # Battle background records: the same, port/game/mesh_native.c.
@@ -75,3 +77,11 @@ src/ovl_0b/btlui o0b_btlui_isPauseRequested o0b_btlui_isPauseRequested_game
 src/main/tu_800236C4 game_updateTimer game_updateTimer_game
 # RAM-to-RAM copies through VRAM: plain copies when they use the draw buffer as scratch (port/game/file_copy.c).
 src/main/file file_copyViaVram file_copyViaVram_game
+# The battle swirl: cut short in fast mode (port/game/boosters.c).
+src/main/tu_80053924 swirl_update swirl_update_game
+# Damage to a unit's HP: the 9999 booster (port/game/boosters.c; its callers are btl_cmd.c's).
+src/ovl_0b/btl_attr o0b_btl_damageHp o0b_btl_damageHp_game
+# The title's idle check (the attract loop's timer): not idle while the port's options are open (port/game/title_ui.c).
+src/ovl_14/scene o14_scene_isTitleIdle o14_scene_isTitleIdle_game
+# Fast mode: two of every three frames are steps without drawing (port/game/boosters.c).
+src/ovl_0a/fld_movie o0a_fld_endFrame o0a_fld_endFrame_game

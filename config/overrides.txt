@@ -48,3 +48,6 @@ o0c_wm_modelVerts
 o0c_wm_modelVertsFlat
 o0c_wm_blockVertsFar
 o0c_wm_blockVertsNear
+
+# The field's ! and ? bubbles over the player: not asked for when the option hides them (port/game/boosters.c).
+msg_showPlayerBubble

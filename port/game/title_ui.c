@@ -1,8 +1,9 @@
 /* The title screen's choices on the bottom screen (docs/ui-design.md): the top keeps the title picture and logo only
- * (the PS1's NEW GAME / CONTINUE and its hand are not drawn there), the bottom has NEW GAME, CONTINUE and OPTIONS as
- * large buttons (port/game/field_hud.c draws them, the one the D-pad is on marked). A tap on NEW GAME or CONTINUE
- * puts the game's cursor there and runs its own decide (CONTINUE with no save: its buzzer, as on the PS1); OPTIONS
- * shows the port's settings in their place. opening_titleUpdate is wrapped (config/renames.txt): its own steps, with
+ * (the PS1's NEW GAME / CONTINUE and its hand are not drawn there), the bottom has CONTINUE, NEW GAME, LOAD GAME and
+ * OPTIONS as large buttons (port/game/field_hud.c draws them, the one the D-pad is on marked), as the PC release's
+ * title has them: CONTINUE starts from the auto-save (autosave.c; dim, and a buzzer, with none), LOAD GAME is the
+ * PS1's CONTINUE (the memory card's file list). A tap on NEW GAME or LOAD GAME puts the game's cursor there and runs
+ * its own decide (LOAD GAME with no card: its buzzer, as on the PS1); OPTIONS shows the port's settings in their place. opening_titleUpdate is wrapped (config/renames.txt): its own steps, with
  * the background in place of the whole draw. */
 #define M2CTX
 #include "ovl_14.h"
@@ -16,20 +17,63 @@ void o14_opening_titleConfirm(void);
 u8 o14_opening_titleHasCard(void);
 long VSync(long);
 
+#include "port_settings.h"
+
+#define TITLE_AUTO 2 /* the port's CONTINUE as the title's cursor: neither of the game's two, so its leave steps do nothing */
+int port_autosave_present(void), port_autosave_apply(void);
+void o14_opening_resetGameData(void);
+s32 o14_scene_checkDisc(void);
+void o14_scene_set(s32 scene);
+
 static long live_frame = -100;
 static int tap = -1; /* the choice a tap asked for, applied at the title's next input step */
 
 void o14_opening_titleUpdate(void) {
     pad_updateRepeat(0);
+    port_setting_set(SET_FAST, 0); /* (fast forward is a game's: off again for the next one started) */
     if (g_titleMenu.decided) {
+        /* CONTINUE: the auto-save into the game, then on as the title goes after a card's load (opening_loadDone) */
+        if (g_titleMenu.cursor == TITLE_AUTO && port_autosave_apply()) {
+            o14_opening_resetGameData();
+            s32 disc = o14_scene_checkDisc();
+            if (disc != DISC_NONE) {
+                menu_open(MENU_DISC, MENU_DISC_ARG(disc, DISC_NO_LOCATION));
+                o14_scene_set(SCENE_DISC);
+            } else {
+                o14_scene_set(SCENE_START);
+            }
+            return;
+        }
+        if (g_titleMenu.cursor == TITLE_AUTO) g_titleMenu.cursor = TITLE_NEW_GAME; /* (it went away: not reached) */
         o14_opening_titleConfirm();
         return;
     }
-    if (tap >= 0 && !fade_isBusy() && g_titleMenu.shown && !g_titleMenu.fadingIn) {
+    int ready = !fade_isBusy() && g_titleMenu.shown && !g_titleMenu.fadingIn;
+    /* (the title as it comes up: the hand on CONTINUE when there is an auto-save to continue) */
+    if (VSync(-1) - live_frame > 2 && port_autosave_present()) g_titleMenu.cursor = TITLE_AUTO;
+    if (tap == TITLE_AUTO && !port_autosave_present()) {
+        if (ready) snd_playSe(SE_BUZZER);
+        tap = -1;
+    }
+    if (tap >= 0 && ready) {
         g_titleMenu.cursor = (u8)tap;
         o14_opening_titleDecide();
     }
     tap = -1;
+    if (ready) {
+        /* the D-pad over the three, in the order they are shown (CONTINUE, NEW GAME, LOAD GAME), and the buzzer for
+         * CONTINUE with nothing to continue: the game's own input knows its two only */
+        static const u8 order[3] = {TITLE_AUTO, TITLE_NEW_GAME, TITLE_CONTINUE};
+        int at = g_titleMenu.cursor == TITLE_AUTO ? 0 : g_titleMenu.cursor == TITLE_NEW_GAME ? 1 : 2;
+        if (g_padRepeat & (PAD_UP | PAD_DOWN)) {
+            g_titleMenu.cursor = order[(at + ((g_padRepeat & PAD_UP) ? 2 : 1)) % 3];
+            g_padRepeat &= ~(PAD_UP | PAD_DOWN);
+            snd_playSe(SE_CURSOR);
+        } else if (g_titleMenu.cursor == TITLE_AUTO && (g_padRepeat & (PAD_START | BTN_CONFIRM)) && !port_autosave_present()) {
+            g_padRepeat &= ~(PAD_START | BTN_CONFIRM);
+            snd_playSe(SE_BUZZER);
+        }
+    }
     o14_opening_titleInput();
     o14_opening_titleOnDraw();
     o14_opening_titleDrawBackground();
@@ -60,3 +104,9 @@ int port_opening_takes_start(void) {
         return 0;
     }
 }
+
+/* The title counts down to the attract images while nothing is chosen (scene_isTitleIdle: TITLE_IDLE_FRAMES, 21 s).
+ * With the port's options up in place of the choices the player is choosing: the count waits. */
+s32 o14_scene_isTitleIdle_game(void);
+int port_title_options_open(void);
+s32 o14_scene_isTitleIdle(void) { return port_title_options_open() ? 0 : o14_scene_isTitleIdle_game(); }

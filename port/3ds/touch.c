@@ -27,7 +27,8 @@ static int goal, gx, gy, steps, timer;
 static unsigned held;
 /* the stylus while it is down: where it went down, and how far a vertical swipe has stepped */
 static int down, dx0, dy0, swiped, vsteps, last_x, last_y;
-static int log_drag; /* the stylus went down on the open dialogue log (field_hud.c): its drag scrolls the log; 2 once it moved */
+static int log_drag; /* the stylus went down on the open dialogue log (field_hud.c): its drag scrolls the log; 2 once it
+                      * moved; 3: it went down on an options slider instead */
 static unsigned queued, nqueued; /* presses a swipe asked for, done one at a time */
 static unsigned seq[16];
 static int nseq, iseq; /* presses a tap on the bottom screen's own buttons stands for (port/game/field_hud.c) */
@@ -136,7 +137,10 @@ unsigned int ctr_ui_pad_buttons(long frame) {
         last_x = t.px;
         last_y = t.py;
         int mx = t.px - dx0, my = t.py - dy0;
-        if (log_drag) { /* (the log scrolls with the stylus; moved, it is no tap) */
+        if (log_drag == 3) { /* (an options slider: its value follows the stylus; no tap, no swipe) */
+            void port_hud_slide(int x);
+            port_hud_slide(t.px);
+        } else if (log_drag) { /* (the log scrolls with the stylus; moved, it is no tap) */
             void port_hud_drag(int dy);
             if (abs(my) >= 6) log_drag = 2;
             if (log_drag == 2) port_hud_drag(my);
@@ -156,7 +160,8 @@ unsigned int ctr_ui_pad_buttons(long frame) {
         down = 0;
         /* a tap: on release, where it was; on the field screen's buttons (port/game/field_hud.c), their button */
         int port_hud_tap(int x, int y, int oy, unsigned *seq, int max);
-        if (log_drag == 2) swiped = 1; /* (a drag of the log, not a tap) */
+        if (log_drag == 3) { void port_hud_slide_end(void); port_hud_slide_end(); }
+        if (log_drag >= 2) swiped = 1; /* (a drag of the log or of a slider, not a tap) */
         log_drag = 0;
         int n = swiped ? 0 : port_hud_tap(last_x, last_y, ctr_ui_oy, seq, 16);
         if (n > 0) nseq = n, iseq = 0;

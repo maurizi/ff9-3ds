@@ -4,6 +4,27 @@
 #define M2CTX
 #include "ff9.h"
 #include "psx_spu.h"
+#include "port_settings.h"
+
+/* The options' volumes (music, sound effects, movies: 0-4, quarters), on each voice's volume as it is written. Whose
+ * a voice is: a stream's (g_akaoStreamVoices: a movie's sound while one plays, port/game/movie.c; the field's and the
+ * battle's streamed sounds otherwise), a sound effect's (the sixteen effect channels own voices 8-23, a channel's bit
+ * its voice's), or the music's. A changed music volume reaches held notes at the next write: every running channel
+ * is marked to send its volume again. */
+int port_movie_recent(void);
+static int vol_of(s32 v) {
+    static int music = -1;
+    int m = port_setting_get(SET_MUSIC);
+    if (m != music) {
+        music = m;
+        akao_markSeqDirty(&g_akaoMainSeq, g_akaoChannels);
+        if (g_akaoSubSeq) akao_markSeqDirty(g_akaoSubSeq, g_akaoSubChannels);
+    }
+    u32 bit = 1u << (v & 31);
+    if (g_akaoStreamVoices & bit) return port_setting_get(port_movie_recent() ? SET_MOVIE : SET_SOUND);
+    if ((u32)(g_akaoSeState.activeMask | g_akaoSeState.pausedMask) & bit) return port_setting_get(SET_SOUND);
+    return m;
+}
 
 static u16 voice_read(s32 voice, unsigned offset) {
     return (u32)voice < 24 ? psx_spu_read((u32)voice * 16 + offset) : 0;
@@ -20,8 +41,9 @@ void akao_setPitchModVoices(u32 x) { flags_write(0x190, x); }
 
 void akao_setVoiceVolume(s32 v, u32 l, u32 r, s32 vol) {
     if (vol) { l *= vol; r *= vol; l >>= 7; r >>= 7; }
-    psx_spu_voice_register(v, 0, l & 0x7fff);
-    psx_spu_voice_register(v, 2, r & 0x7fff);
+    int q = vol_of(v);
+    psx_spu_voice_register(v, 0, ((l & 0x7fff) * q) / 100);
+    psx_spu_voice_register(v, 2, ((r & 0x7fff) * q) / 100);
 }
 void akao_setVoicePitch(s32 v, s32 x) { psx_spu_voice_register(v, 4, x); }
 void akao_setVoiceStartAddr(s32 v, s32 x) { psx_spu_voice_register(v, 6, (u32)x >> 3); }
@@ -50,8 +72,9 @@ void akao_writeVoice(s32 v, AkaoVoiceRegs *p, s32 vol) {
         left = (s32)((u32)left * (u32)vol) >> 7;
         right = (s32)((u32)right * (u32)vol) >> 7;
     }
-    psx_spu_voice_register(v, 0, left & 0x7fff);
-    psx_spu_voice_register(v, 2, right & 0x7fff);
+    int q = vol_of(v);
+    psx_spu_voice_register(v, 0, ((left & 0x7fff) * q) / 100);
+    psx_spu_voice_register(v, 2, ((right & 0x7fff) * q) / 100);
     psx_spu_voice_register(v, 4, p->pitch);
     psx_spu_voice_register(v, 6, p->startAddr >> 3);
     psx_spu_voice_register(v, 8, p->adsr1);

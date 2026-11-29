@@ -445,7 +445,10 @@ static void draw_packet(u32 *p);
 /* bumped when the drawing or display area may change (the hybrid's target caches its lookups by it) */
 unsigned int psx_gpu_env_version;
 
+extern int port_frame_skipped; /* (fast mode's undrawn steps: irq.c) */
+
 DRAWENV *PutDrawEnv(DRAWENV *env) {
+    if (port_frame_skipped) return env;
     SYNC();
     psx_gpu_env_version++;
     make_draw_env(&env->dr_env, env, 1);
@@ -461,6 +464,7 @@ extern unsigned int psx_gpu_scene_prims;
 unsigned int psx_gpu_scene_prims_max;
 
 DISPENV *PutDispEnv(DISPENV *env) {
+    if (port_frame_skipped) return env;
     SYNC();
     if (env->disp.x != disp_env.disp.x || env->disp.y != disp_env.disp.y) {
         if (psx_gpu_scene_prims > psx_gpu_scene_prims_max) psx_gpu_scene_prims_max = psx_gpu_scene_prims;
@@ -732,6 +736,7 @@ static __attribute__((noinline)) void draw_packet_rest(u32 *w, unsigned int len)
 }
 
 void DrawPrim(void *p) {
+    if (port_frame_skipped) return;
     SYNC();
     draw_packet(p);
 }
@@ -1008,7 +1013,14 @@ void psx_gpu_sync(void) {
 /* A call that only notes something for the next walk: 1 if it was kept for the sync (a walk is on the worker; the
  * caller returns), 0 if the caller makes it now (no walk, or no room: the walk is finished first). data: `bytes` the
  * call reads later, copied (the game may change them before the sync). */
+int port_step_undrawn; /* the game's frame now being made is one fast forward will not draw (boosters.c) */
 int psx_gpu_stage(int kind, const int *args, int nargs, const void *data, unsigned int bytes) {
+    /* (an undrawn step of fast forward, port/game/boosters.c: its list is never walked, so what it notes for the
+     * renderer about its packets, from the step's start to its end, is dropped here. Kept, the notes outlived the
+     * step and named packets since overwritten: on the world map a drawn frame's map went to the top screen, and
+     * flying the airship the sky's polygons were drawn as the terrain's. Its texture loads and moves are the game's
+     * VRAM, and are made) */
+    if ((port_step_undrawn || port_frame_skipped) && kind < STAGE_LOAD) return 1;
     if (!ot_job_on || ot_on_job) return 0;
     const unsigned int need = (2 + STAGE_ARGS) * 4 + ((bytes + 3) & ~3u);
     if (!stage_buf) stage_buf = malloc(STAGE_BYTES);
@@ -1102,7 +1114,10 @@ static void draw_ot(u32 *p, const void *native_buffer, unsigned int native_size)
     ot_walk_end();
     port_profile_detail_end(PORT_PROFILE_OT_WALK, profile_start);
 }
-void DrawOTag(u32 *p) { draw_ot(p, NULL, 0); }
+void DrawOTag(u32 *p) {
+    if (port_frame_skipped) return;
+    draw_ot(p, NULL, 0);
+}
 void port_draw_ot_buffer(u32 *p, const void *buffer, unsigned int size) {
     draw_ot(p, buffer, size);
 }

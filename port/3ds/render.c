@@ -5399,12 +5399,18 @@ __attribute__((weak)) int port_fade_busy(void) { return 0; }
 
 /* The bottom screen: the UI layer of the displayed buffer, on a plain backdrop (the scene is on the top screen only). */
 int ctr_ui_oy;
+/* How many presents a layer may go without being drawn into and still be shown. Two, when every frame of the game is
+ * drawn. Under fast forward (port/game/boosters.c) a drawn frame stays on the screen while the game makes the two
+ * undrawn ones after it, which on an Old 3DS flying the airship is four or five presents: with two, the bottom
+ * screen's map went black for the rest of them (a quarter of the frames captured on the console). */
+__attribute__((weak)) int port_fast_stepping(void) { return 0; }
+static unsigned layer_stale(void) { return port_fast_stepping() ? 10 : 2; }
 static int bottom_layer(const PsxDisplayInfo *d) {
     int k = layers[0].x == d->x && layers[0].y == d->y ? 0 : layers[1].x == d->x && layers[1].y == d->y ? 1 : -1;
     if (menu_state == 3) return -1;
     /* (nothing drawn into it lately; unless its owner keeps it: the rewards under a battle draw at the battle's pace,
      * every 4th present) */
-    if (k >= 0 && frames_drawn - layers[k].drawn > 2 && !ctr_keep_layers) k = -1;
+    if (k >= 0 && frames_drawn - layers[k].drawn > layer_stale() && !ctr_keep_layers) k = -1;
     return k;
 }
 /* ---- the top screen's UI list: the port's own drawing (menus' detail views: port/game/field_hud.c), built with the
@@ -6198,7 +6204,7 @@ static void dump_display_eye(long frame, int eye) {
     }
     /* with the displayed buffer's UI layer composited as the PS1 frame has it (premultiplied: layer + scene (1 - a)) */
     int k = layers[0].x == d.x && layers[0].y == d.y ? 0 : layers[1].x == d.x && layers[1].y == d.y ? 1 : -1;
-    if (k >= 0 && frames_drawn - layers[k].drawn <= 2) {
+    if (k >= 0 && frames_drawn - layers[k].drawn <= layer_stale()) {
         const u32 *l = layers[k].tex.data;
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) {

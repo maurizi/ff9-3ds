@@ -51,6 +51,9 @@ const u8 *port_portrait_face(int index); /* field_hud.c: its face, 32x32 8-bit p
 /* PAUSE (Start: the game's pause request set directly) and RUN (hold: L1 + R1 held, as btlui_pollEscape counts it,
  * done here after the game's frame while the stylus stays on it), above the party cards */
 static RECT r_pause = {156, 6, 76, 30}, r_run = {240, 6, 76, 30};
+static RECT r_fast = {4, 6, 30, 30}; /* fast mode on and off (field_hud.c's icon) */
+void port_fast_icon(RECT *r, int box), port_fast_toggle(void);
+int port_fast_shown(void);
 static int sys_shown, running;
 int ctr_touch_held(int *x, int *y);
 extern int ctr_ui_oy;
@@ -497,6 +500,7 @@ int port_battle_hud_draw(void) {
         w = ui_measureLabel((u8 *)run);
         ui_drawLabel(r_run.x + (r_run.w - w) / 2, r_run.y + 11, 2, (s32)run, running ? 1 : 0);
         win_drawBox(&r_run, 4, 2);
+        if (port_fast_shown()) port_fast_icon(&r_fast, 4);
     }
     port_battle_hud_on = 1;
     port_battle_hud_targets = TARGET_PANEL; /* (the PS1's target window plays its opening and closing with the menu not yet, or no
@@ -510,6 +514,7 @@ int port_battle_tap(int x, int y, unsigned *seq, int max) {
     (void)max;
     if (!port_battle_hud_on) return 0;
     tap_kind = TAP_NONE;
+    if (!tgt_shown && !list_shown && g_btluiState.enabled && port_fast_shown() && inside(&r_fast, x, y)) { port_fast_toggle(); return -1; }
     if (tgt_shown) {
         for (int i = 0; i < n_tgt; i++)
             if (inside(&r_tgt[i], x, y)) { tap_kind = TAP_TARGET; tap_unit = tgt_unit[i]; return -1; }
@@ -689,6 +694,7 @@ s32 o0b_btl_update(void) {
         if (live == 1) b->subPhase = b->subPhase == 1 ? EXIT_HOLD : EXIT_ARMED;
         orbit_start = orbiting = 0;
     }
+    { void port_boosters_battle_step(void); port_boosters_battle_step(); } /* (boosters.c: battle assistance) */
     s32 r = o0b_btl_update_game();
     /* (after the rewards, the exit's own steps: 1 starts the fade, 2 counts it to the leave. Nothing may move it on
      * from 2, as a victory camera's cue would (subphase++): the battle would stay, faded out, for good) */

@@ -107,7 +107,14 @@ static int fv_take(u8 *bs, u32 *out) {
  * poll of the VBlank counter. The player looks 1000 times before it seeks the stream again (dropping the ring); on
  * the PS1 the drive goes on delivering meanwhile, here virtual time only passes at frames, which polls advance
  * (VSync(-1)). Without them the player spun through its 1000 looks with the drive standing still, then seeked. */
+/* a movie is playing: its stream was asked for a frame within the last quarter second (spu_regs.c: whose volume a
+ * streamed sound has) */
+long VSync(long);
+static long movie_seen = -1000;
+int port_movie_recent(void) { return VSync(-1) - movie_seen < 15; }
+
 s32 o64_mbg_streamGetFrame(u8 **data, Ovl64RingHdr **hdr, Ovl64FrameInfo **arg2, Ovl64Pair **arg3, MbgRumble **arg4) {
+    movie_seen = VSync(-1);
     Ovl64RingHdr *h = &g_mbgStream.ringHdrs[g_mbgStream.readSlot];
 
     if (!(h->status & 0x8000)) {

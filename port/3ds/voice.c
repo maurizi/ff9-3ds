@@ -5,6 +5,7 @@
  *     sdmc:/3ds/ff9/voice/<bank>/<message>.opus
  * it plays on its own NDSP channel (Opus, any rate libopusfile decodes: 48 kHz), the music ducked under it, until
  * the line ends or its window closes. Decoding runs on a thread on the second core. No pack, no cost. */
+#include "port_settings.h"
 #include <3ds.h>
 #include <opus/opusfile.h>
 #include <stdio.h>
@@ -43,7 +44,8 @@ static void play(const char *path) {
     ndspChnSetInterp(CHN, NDSP_INTERP_LINEAR);
     ndspChnSetRate(CHN, 48000.0f);
     ndspChnSetFormat(CHN, NDSP_FORMAT_STEREO_PCM16);
-    float mix[12] = {1.0f, 1.0f};
+    float v = (float)port_setting_get(SET_VOICES) * 0.01f; /* (the options' voice volume, as the line starts) */
+    float mix[12] = {v, v};
     ndspChnSetMix(CHN, mix);
     for (int i = 0; i < NBUF; i++) wbuf[i].status = NDSP_WBUF_DONE;
     playing = 1;
@@ -104,9 +106,8 @@ static void voice_main(void *unused) {
 }
 
 /* whether a voice pack is on the card (looked for once) */
-int port_setting_get(int k);
 static int pack_present(void) {
-    if (!port_setting_get(2)) return 0; /* (the "voices" option off) */
+    if (!port_setting_get(SET_VOICES)) return 0; /* (the voices' volume at 0: off) */
     if (available < 0) {
         FILE *f = fopen("sdmc:/3ds/ff9/voice/pack.txt", "r");
         available = f != NULL;

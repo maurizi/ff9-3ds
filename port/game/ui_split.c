@@ -181,6 +181,7 @@ void win_drawAll(void) {
         if (b == 2) panel_frame = VSync(-1);
     }
     win_drawAll_game();
+    { void port_saving_label(void); port_saving_label(); } /* (an auto-save just taken: field_hud.c; with the windows) */
     if (g_primPtr != lo) port_ui_packets((const void *)PSX_PTR(lo), (const void *)PSX_PTR(g_primPtr));
     if (!any) {
         for (int i = 0; i < 10; i++) if (hide[i]) g_windows[i].visible = 1;
