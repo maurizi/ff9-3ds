@@ -58,7 +58,9 @@
  * the PS1 (a low-RAM read), a fault natively. Modules built for the port take the table's address directly. */
 #include "psx_mem.h"
 #undef BTLFX_EXPORTS
-#define BTLFX_EXPORTS(env) ((void)(env), (BtlfxExports *)PSX_ADDR(0x800F7510))
+/* (the table by its name, which the generated psx_syms.ld places for this release: 0x800F7510 is only the US one's) */
+extern unsigned char g_btlfxModuleExports[];
+#define BTLFX_EXPORTS(env) ((void)(env), (BtlfxExports *)g_btlfxModuleExports)
 #endif
 #ifdef RAND16
 /* ovl_0b.h: unsequenced in C; the PS1 reads the byte (twice) before the increment */

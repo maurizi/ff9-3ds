@@ -56,7 +56,8 @@ u32 port_effect_export_Hi_GetMdlVertexPtr(s32 arg0, u16 arg1, s32 arg2, s32 *arg
 }
 
 /* ovl_0b's sectors land and are relocated: point the three entries at the wrappers */
-#define EXPORTS_AT 0xF7510 /* g_btlfxModuleExports, psx_ram offset */
+extern unsigned char g_btlfxModuleExports[]; /* (psx_syms.ld: this release's address, 0x800F7510 in the US one) */
+#define EXPORTS_AT ((unsigned int)(g_btlfxModuleExports - psx_ram)) /* its psx_ram offset */
 void port_overlay_relocated(unsigned int id, unsigned int off, unsigned int len) {
     static const struct { unsigned int entry; void *wrapper; } fix[] = {
         {0x310, port_effect_export_Hi_GetMdlVertexPtr}, {0x318, port_effect_export_800DD0DC},

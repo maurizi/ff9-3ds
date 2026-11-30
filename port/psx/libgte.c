@@ -266,11 +266,14 @@ void PopMatrix(void) {
 /* ---- vector math ---------------------------------------------------------------------------------------- */
 
 /* PsyQ's own (psyq_80030824 SquareRoot0): the GTE's leading-zero count picks an even shift, the top bits index the
- * 192-entry table at 0x8006BD34 (the main executable's data, in psx_ram), the entry shifted back: an approximation
+ * 192-entry table SquareRoot0_table (the main executable's data, in psx_ram, where the generated psx_syms.ld places
+ * it for each release: 0x8006BD34 in the US one only. Read at that address in the others, the roots were wrong and
+ * the walkmesh threw an actor touching an edge across the room, issue 13), the entry shifted back: an approximation
  * in the low bits, not the exact root. Exact, the walkmesh's slide (bgi_slide, bgi_pushOutOfEdges) gave a corner
  * position a unit off the PS1's: an actor walking to a point past a wall stood still where the PS1's was pushed back
  * a little, and the walk, ended by moving away from the point, never ended (Alexandria Castle, field 1207: Dagger
  * backing away from Zorn and Thorn, the cutscene stalled) */
+extern const s16 SquareRoot0_table[];
 long SquareRoot0(long a) {
     u32 v = (u32)a;
     int lz = 0; /* (LZCR: leading bits equal to the sign) */
@@ -279,8 +282,7 @@ long SquareRoot0(long a) {
     if (lz == 32) return 0;
     int even = lz & ~1, shift = (31 - even) >> 1;
     s32 x = even - 24 >= 0 ? (s32)((u32)a << (even - 24)) : (s32)a >> (24 - even);
-    const s16 *table = (const s16 *)PSX_ADDR(0x8006BD34);
-    s32 e = table[x - 0x40];
+    s32 e = SquareRoot0_table[x - 0x40];
     return (long)((u32)(e << shift) >> 12);
 }
 

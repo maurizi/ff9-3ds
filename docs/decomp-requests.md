@@ -403,6 +403,18 @@ define in `#ifndef SAVE_FILES` so a port can give its own with `-D`, and note at
 that a longer list needs them moved (what follows them in the overlay's memory is 15 files on). No change to the
 PS1 output.
 
+### R41 (2026-11-30). A name for SquareRoot0's table, D_8006BD34
+The port's `SquareRoot0` (port/psx/libgte.c) reads PsyQ's own table in main's data, as the library routine does:
+`lui $t5, %hi(D_8006BD34)` / `lh $t5, %lo(D_8006BD34)($t5)` at 0x800308D0 (libgte/MSC01.OBJ). It is 192 halfwords,
+0x8006BD34-0x8006BEB4 in the US release, starting 0x1000, right after `g_fadeSeekFuncs`; the routine indexes it
+with the operand's top bits minus 0x40 and shifts the entry back. The other releases' symbol files carry it under
+the US placeholder (`D_8006BD34 = 0x8006C580` in symbols.es.txt, 0x8006B7D8 in jp), and symbols.us.txt has no
+line for it at all. The port had the US address as a literal, which broke the walkmesh in every other release
+(ff9-3ds issue 13), and now links to the placeholder. Asked: a real name in all seven symbol files (it is library
+data, so perhaps beside `SquareRoot0` in symbols.psyq.*.txt; `SquareRoot0_table` or what PsyQ's own object calls
+it, if the signatures say), sized as `s16[192]`. The port renames its one reference when it lands.
+Done: `SquareRoot0_table` in symbols.psyq.*.txt (decomp 924c1eca), and the port uses it.
+
 ## Open findings from the port (queued while the decomp session was offline)
 
 ### F1 (2026-10-11). Definition/declaration mismatch that tools/void_returns.py misses
