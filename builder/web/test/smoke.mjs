@@ -1,6 +1,7 @@
 // The assembled web builder, checked in Node without a disc (CI): Pyodide and every wheel load from the site's own
 // files, splat (with the N64 stand-ins), the builder and its vendored tools import, the program is in the bundle, and
-// rabbitizer returns addresses above 2^31 unsigned (its wasm32 build's patch: else the split would differ).
+// rabbitizer returns addresses above 2^31 unsigned (its wasm32 build's patch: else the split would differ); with voice
+// packs (build_site.py --voices), the smallest one's parts make a pack the builder converts here, as in the page.
 //   node builder/web/test/smoke.mjs SITE_DIR
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,6 +33,26 @@ lui, lo, ld = (rabbitizer.Instruction(w, 0x80020000 + 4 * i) for i, w in enumera
 t.processLui(lui, 0); t.preprocessLoAndGetInfo(lo, 4); t.processLo(lo, 0x80010BD0, 4)
 assert t.getAddressIfCanSetType(ld, 8) == 0x80010BD0, 'rabbitizer returns addresses signed: its wasm32 patch is missing'
 `);
+  const packs = JSON.parse(fs.readFileSync(path.join(site, 'voices.json'), 'utf8'));
+  if (packs.length) {
+    const v = packs.reduce((a, b) => (a.size <= b.size ? a : b));
+    const out = py.FS.open('/tmp/pack.zip', 'w');
+    for (const part of v.parts) {
+      const b = bytes('voices/' + part);
+      py.FS.write(out, b, 0, b.length);
+    }
+    py.FS.close(out);
+    py.runPython(`
+from ff9builder import voice
+assert voice.pack_of_archive('/tmp/pack.zip').key == ${JSON.stringify(v.key)}
+assert voice.archive_version('/tmp/pack.zip') == ${JSON.stringify(v.version)}
+voice.convert('/tmp/pack.zip', '/tmp/voice.bin', voice.archive_version('/tmp/pack.zip'), '/tmp/w', log=lambda m: None)
+`);
+    const head = py.FS.readFile('/tmp/voice.bin').subarray(0, 16);
+    const count = new DataView(head.buffer, head.byteOffset).getUint32(12, true);
+    if (String.fromCharCode(...head.subarray(0, 8)) !== 'FF9VOICE' || count < 100) throw new Error(`${v.name}: a pack of ${count} recordings`);
+    console.log(`smoke: ${v.name} ${v.version}: ${count} recordings`);
+  }
 } catch (e) {
   console.error(String(e.message || e));
   process.exit(1);

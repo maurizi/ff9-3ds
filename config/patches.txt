@@ -211,3 +211,6 @@ src/ovl_0a/fld_main.c | fld_showSplashImage(); | port_splash_running(1); fld_sho
 # is called from its own file, where a rename of the function (config/renames.txt) is not seen, so the call is the hook.
 src/ovl_0b/btl_main.c |         btl_endFrame(); |         port_fast_btl_endFrame(); | 1
 src/ovl_0c/wm_main.c |         wm_endFrame(); |         port_fast_wm_endFrame(); | 1
+# Voice acting in battle (port/game/battle_voice.c): the battle cries of a hit, after each result is applied (called
+# from btl_applyCalcResult's own file, where a rename isn't seen).
+src/ovl_0b/btl_cmd.c | btl_applyCalcResult(&calc); | btl_applyCalcResult(&calc); port_bv_calc(&calc); | 3

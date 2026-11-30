@@ -1,7 +1,8 @@
 """ff9-3ds-builder: the window, or with discs on the command line, a build without one.
 
     ff9-3ds-builder                                         the window
-    ff9-3ds-builder --out DIR [--format cia|3dsx] DISC...    (any order; .cue, .ccd, .img, .bin, .iso)
+    ff9-3ds-builder --out DIR [--format cia|3dsx] [--voice PACK]... DISC...    (any order; .cue, .ccd, .img, .bin, .iso)
+    ff9-3ds-builder --voices                                 the voice packs' latest releases
     ff9-3ds-builder --self-test                              check the bundle (exit status only: CI)"""
 import argparse
 import os
@@ -26,6 +27,8 @@ def self_test():
     import spimdisasm  # noqa: F401
     import rabbitizer  # noqa: F401
     import tkinter  # noqa: F401
+    import py7zr  # noqa: F401  (the voice packs' archives: LZMA2 and BCJ)
+    import bcj  # noqa: F401
     print('self-test: ok')
 
 
@@ -42,13 +45,26 @@ def main():
     if len(sys.argv) == 1:
         from .gui import main as gui
         return gui()
+    if sys.argv[1:] == ['--voices']:
+        from . import voice
+        for p in voice.PACKS:
+            try:
+                r = voice.latest(p)
+                print(f'{p.key:10s} {p.name} {r.version}, {r.size >> 20} MB ({p.site})')
+            except Exception as e:  # noqa: BLE001
+                print(f'{p.key:10s} {p.name}: {e}')
+        return
     from . import __version__, pipeline
     from .discs import DiscError
+    from .voice import VoiceError
     ap = argparse.ArgumentParser(prog='ff9-3ds-builder', description=__doc__.split('\n')[0])
     ap.add_argument('discs', nargs='+')
     ap.add_argument('--out', default='.')
     ap.add_argument('--format', choices=('cia', '3dsx'), default='cia',
                     help='ff9-full.cia (install with FBI) or ff9-full.3dsx (Homebrew Launcher); default cia')
+    ap.add_argument('--voice', action='append', default=[], metavar='PACK',
+                    help='add voice acting: kupomail or echo-s9 (its latest release, downloaded), or a .7z of one '
+                         'already downloaded; twice for both (the 3DS options pick one)')
     ap.add_argument('--version', action='version', version=__version__)
     a = ap.parse_args()
     state = {'pct': -1, 'inline': False}
@@ -68,8 +84,8 @@ def main():
         state['inline'] = False
     try:
         discs = pipeline.identify(a.discs)
-        pipeline.build(discs, a.out, a.format == '3dsx', a.format == 'cia', log=log, report=report)
-    except DiscError as e:
+        pipeline.build(discs, a.out, a.format == '3dsx', a.format == 'cia', log=log, report=report, voices=a.voice)
+    except (DiscError, VoiceError) as e:
         sys.exit(f'\nerror: {e}')
     print()
 

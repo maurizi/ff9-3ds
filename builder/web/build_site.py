@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 """Assemble the web builder (a static site: GitHub Pages) into OUT.
 
-    python builder/web/build_site.py --payload DIR --rabbitizer WHEEL --out DIR
+    python builder/web/build_site.py --payload DIR --rabbitizer WHEEL --out DIR [--voices [--voice-cache DIR]]
 
 DIR (payload): ff9.3dsx, ff9.cia, linkinfo.json (make payload). WHEEL: rabbitizer built for Pyodide
 (builder/web/build_rabbitizer.sh). Needs npm (Pyodide's runtime, pinned in PYODIDE_VERSION) and pip (the pure-Python
 wheels, pinned in builder/requirements.txt), and the network for those. No disc is read: the site carries the
-program (no game data) and the tools that run on the user's discs, in their browser."""
+program (no game data) and the tools that run on the user's discs, in their browser.
+
+--voices: the voice packs too (builder/ff9builder/voice.py PACKS), each one's latest release fetched from where its
+makers publish it, as the desktop builder does (kept in --voice-cache between runs): the files the builder uses, in a
+stored .zip (voice.prepare_web) cut into parts of at most 95 MB (a page fetches them from its own site: the makers'
+sites don't let a page fetch from them), listed in voices.json with the release's name and version. Without it
+voices.json lists none and the page offers none."""
 import argparse
 import hashlib
 import json
@@ -43,6 +49,8 @@ def main():
     ap.add_argument("--payload", required=True)
     ap.add_argument("--rabbitizer", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--voices", action="store_true", help="the voice packs' latest releases too")
+    ap.add_argument("--voice-cache", default=str(ROOT / "build" / "voice-cache"))
     a = ap.parse_args()
     out = Path(a.out)
     shutil.rmtree(out, ignore_errors=True)
@@ -90,8 +98,35 @@ def main():
             for p in sorted((staged / "ff9builder").rglob("*")):
                 if p.is_file() and "__pycache__" not in p.parts:
                     z.write(p, p.relative_to(staged))
+    (out / "voices.json").write_text(json.dumps(voice_packs(out, a.voice_cache) if a.voices else []))
     size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
     print(f"build_site.py: {out}, {size / 1e6:.1f} MB")
+
+
+PART = 95 << 20  # (bytes of a voice pack's part: GitHub Pages serves single files of up to 100 MB)
+
+
+def voice_packs(out, cache):
+    """the voice packs' web copies in out/voices/; voices.json's list"""
+    from ff9builder import voice
+    vdir = out / "voices"
+    vdir.mkdir()
+    listed = []
+    for p in voice.PACKS:
+        rel = voice.latest(p)
+        archive = voice.fetch(rel, cache)
+        with tempfile.TemporaryDirectory() as work:
+            z = Path(work) / f"{p.key}.zip"
+            voice.prepare_web(archive, str(z), str(Path(work) / "files"), version=rel.version)
+            parts, data = [], z.read_bytes()
+            for i in range(0, len(data), PART):
+                name = f"{p.key}.zip.{i // PART:03d}"
+                (vdir / name).write_bytes(data[i:i + PART])
+                parts.append(name)
+        listed.append({"key": p.key, "name": p.name, "site": p.site, "version": rel.version, "size": len(data),
+                       "parts": parts})
+        print(f"build_site.py: {p.name} {rel.version}: {len(data) >> 20} MB in {len(parts)} parts")
+    return listed
 
 
 if __name__ == "__main__":

@@ -97,7 +97,8 @@ def main():
            "--hidden-import", "ff9builder.gui", "--hidden-import", "tkinter",
            "--collect-submodules", "splat", "--collect-data", "splat",
            "--collect-submodules", "spimdisasm", "--collect-data", "spimdisasm",
-           "--collect-submodules", "rabbitizer", "--collect-all", "intervaltree"]
+           "--collect-submodules", "rabbitizer", "--collect-all", "intervaltree",
+           "--collect-submodules", "py7zr", "--hidden-import", "ff9builder.voice"]
     # splat imports its N64 segment types too, and they load pygfxd's native library through ctypes, which sits
     # beside pygfxd.py where PyInstaller doesn't look
     import pygfxd

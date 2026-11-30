@@ -3,12 +3,15 @@
  * to the page's private storage (OPFS, bigfs.js) and handed back to the page by name.
  *
  * Messages in:  {type: 'identify', files: [File]}       -> {type: 'identified', results: [...]}
- *               {type: 'build', names: [...], fmt}       -> {type: 'log' | 'progress', ...}, then {type: 'done', file}
+ *               {type: 'build', names: [...], fmt, voices: [voices.json entries]}
+ *                                                        -> {type: 'log' | 'progress', ...}, then {type: 'done', file}
+ * A voice pack is fetched from the site first (its parts, one after the other, into one file of the large files'
+ * storage), and the build reads it there. 
  * Anything that fails: {type: 'error', message}. */
 import { loadPyodide } from './pyodide/pyodide.mjs';
 import { makeBigFS } from './bigfs.js';
 
-const POOL = 8; // large files open at once at most (the pack's two pools and itself, the outputs)
+const POOL = 12; // large files open at once at most (the pack's two pools and itself, the outputs, the voice packs)
 let py = null, web = null, mounted = false, loading = null;
 
 const bytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
@@ -44,6 +47,30 @@ async function load() {
 }
 
 function post(m) { self.postMessage(m); }
+
+/* a voice pack's parts, from the site, into one file of the large files' storage: its path there */
+async function fetchPack(v, report) {
+  const path = '/big/voice-' + v.key + '.zip';
+  const out = py.FS.open(path, 'w');
+  let done = 0;
+  try {
+    for (const part of v.parts) {
+      const r = await fetch('voices/' + part);
+      if (!r.ok) throw new Error(`${v.name}: voices/${part}: ${r.status}`);
+      const reader = r.body.getReader();
+      for (;;) {
+        const { done: end, value } = await reader.read();
+        if (end) break;
+        py.FS.write(out, value, 0, value.length);
+        done += value.length;
+        report(0, `Downloading ${v.name} (${Math.round(done / 1048576)} of ${Math.round(v.size / 1048576)} MB)`);
+      }
+    }
+  } finally {
+    py.FS.close(out);
+  }
+  return path;
+}
 
 function mountDiscs(files, urls) {
   if (mounted) py.FS.unmount('/discs');
@@ -112,7 +139,9 @@ self.onmessage = async (e) => {
     } else if (m.type === 'build') {
       const log = (s) => post({ type: 'log', message: s });
       const report = (f, msg) => post({ type: 'progress', fraction: f, message: msg === undefined ? null : msg });
-      const out = web.build(py.toPy(m.names), m.fmt, log, report);
+      const voices = [];
+      for (const v of m.voices || []) voices.push(await fetchPack(v, report));
+      const out = web.build(py.toPy(m.names), m.fmt, log, report, py.toPy(voices));
       // the output's OPFS file, closed (and every other handle: this worker is done) so the page can read it
       const h = self.big.handleOf(out);
       const name = h.opfsName;

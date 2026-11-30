@@ -35,7 +35,12 @@ void ctr_async_exit(void);
 unsigned ctr_frames_presented(void); /* render.c: frames presented so far */
 
 /* voice.c: a voice pack's recording of a dialogue line, while its window is up */
-void ctr_voice_line(unsigned bank, unsigned message);
+unsigned ctr_voice_find(unsigned bank, unsigned message, const char *suffix);
+void ctr_voice_play(unsigned h);
+int ctr_voice_busy(void);
+int ctr_voice_convention(void);
+void *ctr_voice_section(int pack, int which, unsigned *size);
+unsigned ctr_voice_section_size(int pack, int which);
 void ctr_voice_stop(void);
 void ctr_voice_exit(void);
 

@@ -60,9 +60,15 @@ item is marked **[done]**, **[partial]** (what is missing follows) or **[todo]**
     in a save, and off again at the title, so a game started or loaded (the auto-save too) begins at normal speed.
   - **Screen**: 3D depth (low / normal / high, on top of the slider; a New 3DS's), top screen (fit: scaled to the
     screen's height; sharp: the PS1's pixels 1:1).
-  - **Sound**: music, sound effects, movies and voices, a slider each, 0-100 with the number beside it: the stylus
-    sets the value where it goes down and drags it (the file is written when the panel closes, as for every option: an SD write stalls an Old 3DS), the D-pad steps by tens
-    (voices at 0: no voice pack is looked for). A settings.cfg from when they were five steps is read as 0-100.
+  - **Sound**: music, sound effects and movies, a slider each, 0-100 with the number beside it: the stylus
+    sets the value where it goes down and drags it (the file is written when the panel closes, as for every option: an SD write stalls an Old 3DS), the D-pad steps by tens.
+    A settings.cfg from when they were five steps is read as 0-100.
+  - **Voices** (docs/voice-packs.md): voice pack (off, KupoMail, ECHO-S 9: the ones the builder put in the program
+    can be picked, the others engraved (UI_LABEL_MASK); the label font has no hyphen, so "ECHO S 9"), their volume (a
+    slider as above; at 0 no recording is looked for), mod scenes (the pack's own field scripts and text; dim when it
+    has none; from the next field on when changed in a scene) and auto advance (a voiced line's box closes when its
+    recording ends). With no pack in the program VOICE PACK's row says "none, add one in the builder" and the others
+    are dim.
   - **Boosters** (the PC releases' cheats; all off unless set): no random encounters, the party's attacks deal 9999,
     battle assistance (the party's HP, MP and ATB kept full, Trance for whoever can have it).
   Three ways in: the title screen's OPTIONS button; 3DS OPTIONS beside the Config screen's title (the panel over the

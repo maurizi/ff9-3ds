@@ -1,5 +1,6 @@
 """From the four discs to ff9-full.3dsx / ff9-full.cia: verify the discs, pack them (discs.bin), bake the bottom
-screen's field maps (maps.bin), and put both in the RomFS of the prebuilt, data-free program."""
+screen's field maps (maps.bin), add the voice packs asked for (voice-<pack>.bin: voice.py), and put them in the RomFS
+of the prebuilt, data-free program."""
 import importlib
 import os
 import shutil
@@ -7,7 +8,7 @@ import struct
 import sys
 import tempfile
 
-from . import ctr, relocs
+from . import ctr, relocs, voice, voice_lang
 from .discs import Disc, DiscError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -126,10 +127,29 @@ def full_name(release, ext):
     return f'ff9-full.{ext}' if release.version == 'us' else f'ff9-{release.version}-full.{ext}'
 
 
-def build(discs, out_dir, make_3dsx=True, make_cia=True, log=print, report=lambda f, m=None: None, scratch=None):
+def voice_sources(wanted):
+    """voice packs asked for (pack keys, voice.PACKS, or paths of archives already downloaded) -> [(Pack, archive path
+    or None: the latest release, downloaded)] (VoiceError on one this builder doesn't know)"""
+    out = []
+    for w in wanted:
+        if w in voice.BY_KEY:
+            out.append((voice.BY_KEY[w], None))
+        elif os.path.isfile(w):
+            pack = voice.pack_of_archive(w)
+            if not pack:
+                raise voice.VoiceError(f'{os.path.basename(w)} is neither KupoMail nor ECHO-S 9')
+            out.append((pack, w))
+        else:
+            raise voice.VoiceError(f'no voice pack {w!r}: ' + ', '.join(p.key for p in voice.PACKS) + ', or a .7z of one')
+    return out
+
+
+def build(discs, out_dir, make_3dsx=True, make_cia=True, log=print, report=lambda f, m=None: None, scratch=None,
+          voices=()):
     """discs: {number: Disc} (all four); writes out_dir/ff9-full.3dsx and/or ff9-full.cia; returns their paths.
     scratch: where the split of disc 1 goes (thousands of small files: the web builder keeps them in memory, its
-    out_dir is for large ones), else out_dir's work folder"""
+    out_dir is for large ones), else out_dir's work folder. voices: the voice packs to add (voice_sources); their
+    downloads are kept in out_dir/voice-mods"""
     missing = [n for n in range(1, 5) if n not in discs]
     if missing:
         raise DiscError('missing disc ' + ', '.join(map(str, missing)))
@@ -141,9 +161,12 @@ def build(discs, out_dir, make_3dsx=True, make_cia=True, log=print, report=lambd
             if not bases[name]:
                 raise DiscError(f'the prebuilt program {name} for the {release.name} release is missing from this '
                                 f'builder')
+    voices = voice_sources(voices)
     pack_discs, bake_maps, fm, banner3d = _modules()
     os.makedirs(out_dir, exist_ok=True)
     steps = [('verify', 20), ('relocs', 30), ('pack', 45), ('maps', 10), ('banner', 3)]
+    for pack, _ in voices:
+        steps.append(('voice-' + pack.key, 40))
     if make_3dsx:
         steps.append(('3dsx', 10))
     if make_cia:
@@ -192,6 +215,34 @@ def build(discs, out_dir, make_3dsx=True, make_cia=True, log=print, report=lambd
             f.write(data)
         log(f'{fields} field maps baked.')
         files = [('discs.bin', pack_path), ('maps.bin', maps_path), ('psxrel.bin', rel_path)]
+        scenes_ps1 = None
+
+        for pack, archive in voices:
+            pr.step('voice-' + pack.key, f'Adding the voices of {pack.name}')
+            if archive:
+                version = voice.archive_version(archive)
+            else:
+                try:
+                    rel = voice.latest(pack)
+                    log(f'{pack.name}: latest release {rel.version} ({pack.site}).')
+                    archive = voice.fetch(rel, os.path.join(out_dir, 'voice-mods'), log,
+                                          lambda d, t: pr.part(d, t * 2))
+                except OSError as e:  # (no network, the site down: say which)
+                    raise voice.VoiceError(f'{pack.name} could not be downloaded ({e}); download it from '
+                                           f'{pack.site} and give the builder the .7z instead')
+                version = rel.version
+            path = os.path.join(work, voice.bin_name(pack))
+            unpacked = tempfile.mkdtemp(prefix='voice-', dir=work)
+            if scenes_ps1 is None:  # (the discs' scripts and text, for the mod's own scenes: voice_scripts.py)
+                from . import voice_scripts
+                scenes_ps1 = voice_scripts.PS1Data([ec.Img(f'disc{n}:FF9.IMG') for n in sorted(discs)])
+            lang = voice_lang.LANGUAGES.get(release.version, 'US')
+            if lang != 'US':
+                log(f'{pack.name}: English voices over the {release.name} release\'s text (the mod\'s own scenes, '
+                    f'English, left out).')
+            voice.convert(archive, path, version, unpacked, log, lambda d, t: pr.part(t + d, t * 2), scenes_ps1, lang)
+            shutil.rmtree(unpacked, ignore_errors=True)
+            files.append((voice.bin_name(pack), path))
 
         pr.step('banner', 'Making the HOME Menu banner')
         banner, smdh = make_banner(banner3d, discs, imgs, bases, log)

@@ -85,3 +85,12 @@ src/ovl_0b/btl_attr o0b_btl_damageHp o0b_btl_damageHp_game
 src/ovl_14/scene o14_scene_isTitleIdle o14_scene_isTitleIdle_game
 # Fast mode: two of every three frames are steps without drawing (port/game/boosters.c).
 src/ovl_0a/fld_movie o0a_fld_endFrame o0a_fld_endFrame_game
+# Voice acting in battle (port/game/battle_voice.c): the command performed, a Steal's item, the banner's text.
+src/ovl_0b/btl_cmdfx o0b_btl_startCmdEffect o0b_btl_startCmdEffect_game
+src/ovl_0b/btlui o0b_btl_addItem o0b_btl_addItem_game
+src/ovl_0b/btlui_frame o0b_btl_setBanner o0b_btl_setBanner_game
+src/ovl_0b/btlui_frame o0b_btl_setBannerAt o0b_btl_setBannerAt_game
+# A voice pack's own scenes: the mod's field script and area text in place of the PS1's (port/game/voice_scenes.c).
+src/main/event evt_loadScripts evt_loadScripts_game
+src/main/event evt_init evt_init_game
+src/main/msg msg_init msg_init_game

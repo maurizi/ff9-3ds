@@ -5,3 +5,4 @@ pyinstaller==6.22.3
 splat64[mips]==0.50.1
 spimdisasm==1.42.4
 rabbitizer==1.16.2
+py7zr==1.1.4

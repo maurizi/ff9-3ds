@@ -47,10 +47,12 @@ def identify(names):
     return out
 
 
-def build(names, fmt, log, report):
-    """build from the chosen files (one per disc: identify's names) into BIG; the output's path"""
+def build(names, fmt, log, report, voices=()):
+    """build from the chosen files (one per disc: identify's names) into BIG, with the voice packs downloaded there
+    (worker.js: their web copies, voice.prepare_web); the output's path"""
     discs = pipeline.identify([os.path.join(DISCS, n) for n in names])
-    outs = pipeline.build(discs, BIG, fmt == '3dsx', fmt == 'cia', log=log, report=report, scratch=SCRATCH)
+    outs = pipeline.build(discs, BIG, fmt == '3dsx', fmt == 'cia', log=log, report=report, scratch=SCRATCH,
+                          voices=list(voices))
     for d in discs.values():
         d.close()
     return outs[0]

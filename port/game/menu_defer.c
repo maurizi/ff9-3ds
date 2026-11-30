@@ -17,8 +17,10 @@
  * world map's menu opcode also calls the script's menu function each time). */
 #define M2CTX
 #include "ff9.h"
+#include "port_settings.h"
 
 void menu_open_game(s32 type, s32 arg);
+void port_log(const char *fmt, ...);
 
 #define DEFER_MAX 60
 
@@ -72,8 +74,24 @@ static int box_follows(const u8 *p, int frames) {
 int port_windows_quiet(void);
 #define SETTLE 6
 
+/* With a voice pack's own scenes in use, the story's name entries are skipped: the name it would propose is given at
+ * once (the mods' Memoria setting DisableNameChoice: EventEngine's MENU gives a character on a default name the
+ * default; the recordings say the default names), before the menu opens, so no screen shows. The scripts open name
+ * entry with 0-7 (the story's: character n, starting from default name n; ovl_3a's s_menuNameIds and
+ * s_menuNameCharIdx are the identity there, e.g. 2 Garnet's "Dagger") or 12-19 (a rename asked for: starting from
+ * the current name; still shown). Every MENU 1 on the four discs: decomp tools/evtscript/menuscan.py. */
+static int skip_name_entry(s32 type, s32 arg) {
+    int port_voice_scenes_shown(void);
+    if (type != MENU_NAME || arg < 0 || arg > 7 || !port_voice_scenes_shown()) /* (the field's scenes are a pack's) */
+        return 0;
+    chr_setDefaultName(g_gameState->gameData->characters[arg].name, arg);
+    port_log("voice: name entry %d skipped (the voice pack's scenes)\n", (int)arg);
+    return 1;
+}
+
 void menu_open(s32 type, s32 arg) {
     static int deferred;
+    if (skip_name_entry(type, arg)) return;
     EvtObject *o = g_evtCurObj;
     u8 *at = g_evtInstrStart;
     /* (the field script's MENU instruction running: not the field's own Triangle menu, a disc change, the title) */

@@ -480,13 +480,20 @@ static const struct { int set; const char *name; int n; const char *choice[5]; }
     {SET_MUSIC, TX("MUSIC", "M#USICA", "MUSICA", "MUSIK", "MUSIQUE", "BGM"), OPT_SLIDER, {NULL}},
     {SET_SOUND, TX("SOUND FX", "EFECTOS", "EFFETTI", "EFFEKTE", "EFFETS", "SE"), OPT_SLIDER, {NULL}},
     {SET_MOVIE, TX("MOVIES", "V#IDEOS", "FILMATI", "FILME", "FILMS", "\xD1\xB0\xCB\xDE\xB0"), OPT_SLIDER, {NULL}},
-    {SET_VOICES, TX("VOICES", "VOCES", "VOCI", "STIMMEN", "VOIX", "\xCE\xDE\xB2\xBD"), OPT_SLIDER, {NULL}},
+    {-1, NULL, 0, {NULL}},
+    /* the voices: the pack (those the builder put in the program; one it hasn't is dim), and their volume */
+    {SET_VOICEPACK, TX("VOICE PACK", "DOBLAJE", "DOPPIAGGIO", "SPRACHPAKET", "DOUBLAGE", "\xCE\xDE\xB2\xBD"), 1 + VOICE_PACKS, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), "KUPOMAIL", "ECHO S 9"}},
+    {SET_VOICES, TX("VOLUME", "VOLUMEN", "VOLUME", "LAUTST\"ARKE", "VOLUME", "\xCE\xDE\xD8\xAD\xB0\xD1"), OPT_SLIDER, {NULL}},
+    /* (the pack's own scenes: its scripts and text, voice_scenes.c) */
+    {SET_VOICESCENES, TX("MOD SCENES", "ESCENAS MOD", "SCENE MOD", "MOD SZENEN", "SCENES MOD", "MOD@\xBC\xB0\xDD"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
+    /* (a line's box closes when its recording ends: the mods' Memoria setting AutoDismissDialogAfterCompletion) */
+    {SET_VOICEAUTO, TX("AUTO ADVANCE", "AVANCE AUTO", "AVANZA AUTO", "AUTO WEITER", "AVANCE AUTO", "\xB5\xB0\xC4"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
     {SET_NOENC, TX("NO BATTLES", "SIN COMBATES", "NO SCONTRI", "KEINE K\"AMPFE", "SANS COMBATS", "\xB4\xDD\xB6\xB3\xDD\xC4@\xC5\xBC"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
     {SET_9999, TX("DAMAGE 9999", "GOLPE 9999", "DANNI 9999", "SCHADEN 9999", "DEGATS 9999", "9999\xC0\xDE\xD2\xB0\xBC\xDE"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
     {SET_ASSIST, TX("BATTLE ASSIST", "ASISTENCIA", "ASSISTENZA", "KAMPFHILFE", "ASSISTANCE", "\xB1\xBC\xBD\xC4"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
     {-1, NULL, 0, {NULL}},
 };
-static const char *const opt_pages[] = {TX("GAME", "JUEGO", "GIOCO", "SPIEL", "JEU", "\xB9\xDE\xB0\xD1"), TX("SCREEN", "PANTALLA", "SCHERMO", "BILD", "ECRAN", "@\xB6\xDE\xD2\xDD"), TX("SOUND", "SONIDO", "SUONO", "TON", "SON", "\xBB\xB3\xDD\xC4\xDE"), TX("BOOSTERS", "AYUDAS", "AIUTI", "HILFEN", "AIDES", "\xCC\xDE\xB0\xBD\xC4")};
+static const char *const opt_pages[] = {TX("GAME", "JUEGO", "GIOCO", "SPIEL", "JEU", "\xB9\xDE\xB0\xD1"), TX("SCREEN", "PANTALLA", "SCHERMO", "BILD", "ECRAN", "@\xB6\xDE\xD2\xDD"), TX("SOUND", "SONIDO", "SUONO", "TON", "SON", "\xBB\xB3\xDD\xC4\xDE"), TX("VOICES", "VOCES", "VOCI", "STIMMEN", "VOIX", "\xCE\xDE\xB2\xBD"), TX("BOOSTERS", "AYUDAS", "AIUTI", "HILFEN", "AIDES", "\xCC\xDE\xB0\xBD\xC4")};
 #define OPT_ROWS 4 /* rows a page (opts[]: a page's four in a row, -1 an empty one) */
 #define OPT_PAGES ((int)(sizeof opt_pages / sizeof opt_pages[0]))
 static void bar_mark(int x, int y, int w, int h) { /* a small bright bar (as the battle screen marks a target) */
@@ -607,7 +614,12 @@ static void draw_options(void) {
         ui_drawLabel(box.x + 26, r0.y + 10, 2, (s32)o->name, i == opt_row ? 0 : 2);
         if (!port_setting_available(o->set)) {
             static const char why[] = TX("NEW 3DS ONLY", "SOLO NEW 3DS", "SOLO NEW 3DS", "NUR NEW 3DS", "NEW 3DS SEULEMENT", "New 3DS@\xC9\xD0");
-            ui_drawLabel(r0.x + 8, r0.y + 10, 2, (s32)why, 2);
+            /* (the voices': no pack in the program, which the builder adds) */
+            static const char nopack[] = TX("NONE  ADD ONE IN THE BUILDER", "NINGUNO  VER EL BUILDER", "NESSUNO  VEDI IL BUILDER", "KEINS  SIEHE BUILDER", "AUCUN  VOIR LE BUILDER", "\xC5\xBC");
+            static const char nosc[] = TX("NOT IN THIS PACK", "NO EN ESTE PAQUETE", "NON IN QUESTO PACCHETTO", "NICHT IN DIESEM PAKET", "PAS DANS CE PACK", "\xC5\xBC");
+            const char *say = o->set == SET_DEPTH ? why : o->set == SET_VOICESCENES && port_voice_packs() ? nosc : nopack;
+            if (say == nopack && o->set != SET_VOICEPACK) continue; /* (no pack: said once, on VOICE PACK's row) */
+            ui_drawLabel(r0.x + 8, r0.y + 10, 2, (s32)say, 2);
             continue;
         }
         if (i == opt_row) ui_drawSprite(box.x + 2, r0.y + 8, 2, 1, 0); /* (the hand: where the D-pad is) */
@@ -627,7 +639,10 @@ static void draw_options(void) {
         for (int c = 0; c < o->n; c++) {
             RECT r = opt_rect(i, c);
             int w = ui_measureLabel((u8 *)o->choice[c]);
-            ui_drawLabel(r.x + (r.w - w) / 2, r.y + 10, 2, (s32)o->choice[c], c == v ? 0 : 2);
+            int ok = port_setting_choice_ok(o->set, c);
+            /* (a pack the program hasn't: its name engraved in the box, UI_LABEL_MASK, as the menus' unusable entries) */
+            ui_drawLabel(r.x + (r.w - w) / 2, r.y + 10, 2, (s32)o->choice[c], c == v ? 0 : ok ? 2 : 1);
+            if (!ok) { win_drawBox(&r, 3, 2); continue; }
             if (c == v) bar_mark(r.x + 3, r.y + 6, 3, r.h - 12); /* (the chosen one) */
             win_drawBox(&r, 3, 2);
         }
@@ -640,7 +655,7 @@ static int options_tap(int x, int y) {
     for (int i = 0; i < OPT_ROWS; i++)
         for (int c = 0; opt_usable(i) && opt_at(i)->n != OPT_SLIDER && c < opt_at(i)->n; c++) {
             RECT r = opt_rect(i, c);
-            if (inside(&r, x, y)) { opt_row = i; port_setting_set(opt_at(i)->set, c); snd_playSe(SE_CURSOR); return 1; }
+            if (inside(&r, x, y) && port_setting_choice_ok(opt_at(i)->set, c)) { opt_row = i; port_setting_set(opt_at(i)->set, c); snd_playSe(SE_CURSOR); return 1; }
         }
     return 0;
 }
@@ -802,6 +817,8 @@ static void set_opt(int row, int dir) {
         if (v < 0) v = 0;
         if (v > 100) v = 100;
     }
+    while (v >= 0 && v < opt_at(row)->n && opt_at(row)->n != OPT_SLIDER && !port_setting_choice_ok(opt_at(row)->set, v))
+        v += dir; /* (past a voice pack the program hasn't) */
     if (v < 0 || v >= opt_at(row)->n) return;
     port_setting_set(opt_at(row)->set, v);
     snd_playSe(SE_CURSOR);

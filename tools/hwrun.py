@@ -424,7 +424,7 @@ def cmd_run(args):
         if os.path.exists(p):
             os.remove(p)
     text = job_text(args)
-    job = {'id': f'{int(time.time()) % 1000000:06d}', 'out': out, 'text': text}
+    job = {'id': f'{int(time.time() * 1000) % 100000000:08d}', 'out': out, 'text': text}  # (ms: jobs queued together differ)
     with open(os.path.join(out, 'job.txt'), 'w') as f:
         f.write(text)
     server_note(st)

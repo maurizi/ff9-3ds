@@ -3,10 +3,11 @@ import os
 import queue
 import threading
 import traceback
+import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from . import __version__, pipeline
+from . import __version__, pipeline, voice
 from .discs import Disc, DiscError
 
 DUMPS = [('Disc images', '*.cue *.ccd *.img *.bin *.iso *.CUE *.CCD *.IMG *.BIN *.ISO'), ('All files', '*')]
@@ -19,7 +20,7 @@ class App:
         self.events = queue.Queue()
         self.busy = False
         root.title(f'FF9 3DS Builder {__version__}')
-        root.minsize(640, 520)
+        root.minsize(640, 600)
         f = ttk.Frame(root, padding=12)
         f.pack(fill='both', expand=True)
         f.columnconfigure(1, weight=1)
@@ -47,22 +48,45 @@ class App:
         ttk.Radiobutton(opts, text='ff9-full.cia (install with FBI)', value='cia', variable=self.format).pack(side='left')
         ttk.Radiobutton(opts, text='ff9-full.3dsx (Homebrew Launcher)', value='3dsx',
                         variable=self.format).pack(side='left', padx=12)
+        vo = ttk.Frame(f)
+        vo.grid(row=9, column=0, columnspan=3, sticky='w', pady=(0, 6))
+        ttk.Label(vo, text='Voice acting:').grid(row=0, column=0, columnspan=3, sticky='w')
+        self.voices = {}
+        for i, p in enumerate(voice.PACKS):
+            var, label = tk.BooleanVar(value=False), tk.StringVar(value='')
+            ttk.Checkbutton(vo, variable=var).grid(row=1 + i, column=0, sticky='w', padx=(12, 0))
+            link = ttk.Label(vo, text=p.name, foreground='#1a5fb4', cursor='hand2', font=('TkDefaultFont', 10, 'underline'))
+            link.grid(row=1 + i, column=1, sticky='w')
+            link.bind('<Button-1>', lambda e, url=p.site: webbrowser.open(url))
+            ttk.Label(vo, textvariable=label).grid(row=1 + i, column=2, sticky='w', padx=(6, 0))
+            self.voices[p.key] = (var, label)
+        threading.Thread(target=self.voice_versions, daemon=True).start()
 
         self.go = ttk.Button(f, text='Build', command=self.start)
-        self.go.grid(row=9, column=0, columnspan=3, sticky='we', pady=(4, 6))
+        self.go.grid(row=10, column=0, columnspan=3, sticky='we', pady=(4, 6))
         self.bar = ttk.Progressbar(f, maximum=1000)
-        self.bar.grid(row=10, column=0, columnspan=3, sticky='we')
+        self.bar.grid(row=11, column=0, columnspan=3, sticky='we')
         self.status = tk.StringVar(value='Add the four discs to begin.')
-        ttk.Label(f, textvariable=self.status).grid(row=11, column=0, columnspan=3, sticky='w', pady=(2, 6))
+        ttk.Label(f, textvariable=self.status).grid(row=12, column=0, columnspan=3, sticky='w', pady=(2, 6))
         self.log = tk.Text(f, height=10, wrap='word', state='disabled')
-        self.log.grid(row=12, column=0, columnspan=3, sticky='nsew')
-        f.rowconfigure(12, weight=1)
+        self.log.grid(row=13, column=0, columnspan=3, sticky='nsew')
+        f.rowconfigure(13, weight=1)
         ttk.Label(f, text='For your own discs and console only: the files made hold the game\'s data; never share them.',
-                  foreground='grey', wraplength=600).grid(row=13, column=0, columnspan=3, sticky='w', pady=(6, 0))
+                  foreground='grey', wraplength=600).grid(row=14, column=0, columnspan=3, sticky='w', pady=(6, 0))
         for name in ('ff9.3dsx', 'ff9.cia'):
             if not pipeline.payload(name):
                 self.write(f'Note: this builder has no prebuilt {name}.')
         root.after(100, self.poll)
+
+    def voice_versions(self):
+        """each pack's latest release beside its name (from the network: the window doesn't wait for it)"""
+        for p in voice.PACKS:
+            try:
+                r = voice.latest(p)
+                text = f'{r.version}, {r.size >> 20} MB'
+            except Exception:  # noqa: BLE001 (offline: the name alone)
+                text = '(latest release not found: offline?)'
+            self.events.put(('voice', p.key, text))
 
     # --- discs ---
     def add_paths(self, paths, slot=None):
@@ -118,15 +142,16 @@ class App:
         self.busy = True
         self.go.configure(state='disabled')
         fmt = self.format.get()
-        args = (dict(self.discs), out, fmt == '3dsx', fmt == 'cia')
+        voices = [k for k, (var, _) in self.voices.items() if var.get()]
+        args = (dict(self.discs), out, fmt == '3dsx', fmt == 'cia', voices)
         threading.Thread(target=self.run, args=args, daemon=True).start()
 
-    def run(self, discs, out, a, c):
+    def run(self, discs, out, a, c, voices):
         try:
             outs = pipeline.build(discs, out, a, c, log=lambda m: self.events.put(('log', m)),
-                                  report=lambda f, m=None: self.events.put(('progress', f, m)))
+                                  report=lambda f, m=None: self.events.put(('progress', f, m)), voices=voices)
             self.events.put(('done', outs))
-        except DiscError as e:
+        except (DiscError, voice.VoiceError) as e:
             self.events.put(('error', str(e)))
         except Exception as e:  # (anything else: show it rather than die silently)
             self.events.put(('error', f'{e}\n\n{traceback.format_exc()}'))
@@ -135,7 +160,9 @@ class App:
         try:
             while True:
                 ev = self.events.get_nowait()
-                if ev[0] == 'log':
+                if ev[0] == 'voice':
+                    self.voices[ev[1]][1].set(ev[2])
+                elif ev[0] == 'log':
                     self.write(ev[1])
                 elif ev[0] == 'progress':
                     self.bar['value'] = int(ev[1] * 1000)

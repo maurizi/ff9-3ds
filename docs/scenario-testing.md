@@ -217,6 +217,8 @@ Fixtures use `key=value`, with comments beginning with `#`:
 | `story` | Set the 16-bit event story counter |
 | `summons_seen` | 16-bit first-use summon mask (GameData+0x55e), defaults to New Game's 0 |
 | `event.OFFSET` | Set an individual event byte, offsets 0–0x7ff |
+| `setting.NAME` | An option for this run only (its name in settings.cfg: `setting.voice_pack=2`), not written to the card |
+| `setting_at.NAME` | `V@FRAME`: that option changed at that frame wherever the game is (as its menu would), for this run only |
 | `characters` | Exact 9 × 0x90-byte canonical character records |
 | `events` | Exact 0x800-byte canonical event variables |
 | `seed` | Override initialization RNG seed; defaults to 1 |

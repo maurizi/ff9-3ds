@@ -4,6 +4,7 @@
 #define printf port_psx_printf_declaration
 #include "ff9.h"
 #undef printf
+#include "port_settings.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -23,6 +24,7 @@ static struct {
     int wm_set,wm_x,wm_y,wm_z,wm_rot,wm_yaw; /* wmpos=X,Y,Z,ROT,YAW: the world map's player there and its camera turned so (a 3DS capture's log line) */
     int talk_uid,talk_after,talk_auction; /* talk=UID[,FRAMES]: talk to that object once the player has control (decomp R40) */
     int talk_tag; /* talk=UID,FRAMES,TAG: its function TAG instead of its talk (3), e.g. a menu the talk reaches only on foot */
+    int fvar_n,fvar[8][2]; /* fieldvar.N=V: field variable byte N set to V just before the talk (a scene's step, e.g. the one a line is in) */
     int place_uid,place_x,place_z,place_dir,place_set; /* place=UID,X,Z,DIR8: the object put there first (as op 1D) */
     int atb; /* atb=active|wait: the battle setting (GameState.config bit 3); -1 as it is */
     int quina; /* quina=1: character record 5 joins as Quina (the game's PARTY_JOIN 05 01 05 05 05, decomp R40) */
@@ -73,6 +75,9 @@ void port_scenario_load(const char *path) {
         else if(!__builtin_strcmp(s,"blackjack")) scenario.blackjack=number(eq,0,1);
         else if(!__builtin_strcmp(s,"talk")) { char *c=__builtin_strchr(eq,','); if(c) { char *t=__builtin_strchr(c+1,','); if(t) *t=0,scenario.talk_tag=number(t+1,0,255); *c=0,scenario.talk_after=number(c+1,0,100000); } scenario.talk_uid=number(eq,1,255); }
         else if(!__builtin_strcmp(s,"wmpos")) { if(sscanf(eq,"%d,%d,%d,%d,%d",&scenario.wm_x,&scenario.wm_y,&scenario.wm_z,&scenario.wm_rot,&scenario.wm_yaw)!=5) port_fatal("scenario: wmpos needs five numbers"); scenario.wm_set=1; }
+        else if(!__builtin_strncmp(s,"fieldvar.",9) && scenario.fvar_n<8) {scenario.fvar[scenario.fvar_n][0]=number(s+9,0,0x4F);scenario.fvar[scenario.fvar_n++][1]=number(eq,0,255);}
+        else if(!__builtin_strncmp(s,"setting.",8)) { int k=port_setting_index(s+8); if(k<0) port_fatal("scenario: no setting %s",s+8); port_setting_put(k,number(eq,-1000,1000)); } /* (this run's, not written to settings.cfg) */
+        else if(!__builtin_strncmp(s,"setting_at.",11)) { char *at=__builtin_strchr(eq,'@'); int k=port_setting_index(s+11); if(k<0 || !at) port_fatal("scenario: setting_at.NAME=V@FRAME"); *at=0; port_setting_at(k,number(eq,-1000,1000),number(at+1,0,10000000)); }
         else if(!__builtin_strcmp(s,"talk_auction")) scenario.talk_auction=number(eq,0,1);
         else if(!__builtin_strcmp(s,"quina")) scenario.quina=number(eq,0,1);
         else if(!__builtin_strcmp(s,"place")) {
@@ -436,6 +441,7 @@ void port_scenario_object_step(void) {
     }
     EvtObject *o=evt_getObject(scenario.talk_uid);
     if(!o) return;
+    for(int i=0;i<scenario.fvar_n;++i) g_evtState->fieldVars[scenario.fvar[i][0]]=(u8)scenario.fvar[i][1];
     evt_callObjectFunc(o,1,scenario.talk_tag?scenario.talk_tag:3,0);
     done_talk=1;
     port_log("scenario: talked to uid %d\n",scenario.talk_uid);

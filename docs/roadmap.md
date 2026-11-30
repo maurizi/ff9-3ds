@@ -12,7 +12,8 @@ Status 2026-10-31 (Azahar; no hardware measurements yet).
   (frozen under a menu). Touch: tap to move the game's cursor and select, swipe back/scroll.
 - Memory cards (`.mcr`, emulator-compatible), loads from the title, automatic disc changes.
 - Second core: MDEC decoded ahead; the exact SPU mixed there.
-- Voice acting: optional Opus packs, one recording per dialogue line (`docs/voice-packs.md`).
+- Voice acting: the PC release's voice mods (KupoMail, ECHO-S 9), their latest releases fetched and added by the
+  builder, picked in the options; or an Opus pack on the SD card (`docs/voice-packs.md`).
 
 ## Next
 1. **World map speed**: ~15 ms of game-thread time per VBlank in Azahar (was ~29; needs < 16.7 for its 20 fps,
@@ -26,5 +27,5 @@ Status 2026-10-31 (Azahar; no hardware measurements yet).
 4. Native model renderers (battle and field models through the hooks the DS port found), with a depth buffer:
    prerequisites for cel-shading and replacement models.
 5. Extras: cel-shading (New 3DS), high-resolution models, StreetPass (Tetra Master card exchange). Voice acting
-   is in (`docs/voice-packs.md`); a tool listing every line's text by id would help pack makers.
+   is in, with the mods' battle cries and scenes (`docs/voice-packs.md`).
 6. CIA build with a banner; settings screen (stereo strength, filtering, widescreen).

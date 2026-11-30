@@ -32,6 +32,9 @@ void o14_opening_titleUpdate(void) {
     pad_updateRepeat(0);
     port_setting_set(SET_FAST, 0); /* (fast forward is a game's: off again for the next one started) */
     if (g_titleMenu.decided) {
+#ifdef PORT_AGENT
+        { void port_log(const char *, ...); static int said; if (!said++) port_log("title: decided, cursor %d\n", g_titleMenu.cursor); }
+#endif
         /* CONTINUE: the auto-save into the game, then on as the title goes after a card's load (opening_loadDone) */
         if (g_titleMenu.cursor == TITLE_AUTO && port_autosave_apply()) {
             o14_opening_resetGameData();
@@ -56,6 +59,9 @@ void o14_opening_titleUpdate(void) {
         tap = -1;
     }
     if (tap >= 0 && ready) {
+#ifdef PORT_AGENT
+        { void port_log(const char *, ...); port_log("title: tap %d taken\n", tap); }
+#endif
         g_titleMenu.cursor = (u8)tap;
         o14_opening_titleDecide();
     }
@@ -86,7 +92,12 @@ void o14_opening_titleUpdate(void) {
 int port_title_live(void) { return VSync(-1) - live_frame <= 2 && g_titleMenu.shown && !g_titleMenu.decided; }
 int port_title_cursor(void) { return g_titleMenu.cursor; }
 int port_title_has_save(void) { return o14_opening_titleHasCard() != 0; }
-void port_title_choose(int choice) { tap = choice; }
+void port_title_choose(int choice) {
+#ifdef PORT_AGENT
+    { void port_log(const char *, ...); port_log("title: tap %d at %ld (live %d)\n", choice, VSync(-1), port_title_live()); }
+#endif
+    tap = choice;
+}
 /* whether Start does something now: the opening movies (once playing, until they skip or end) and the attract images
  * take it; the boot screens and logos before and the pauses between them don't (field_hud.c shows its PRESS START
  * card only then) */

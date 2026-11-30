@@ -100,8 +100,10 @@ jobs:
         with:
           name: payload
           path: payload
-      - name: Assemble the site
-        run: python builder/web/build_site.py --payload payload --rabbitizer build/web-wheels/rabbitizer-*.whl --out build/web-site
+      - name: Assemble the site (with the voice packs' latest releases, build_site.py --voices)
+        run: |
+          pip install "$(grep '^py7zr==' builder/requirements.txt)"
+          python builder/web/build_site.py --payload payload --rabbitizer build/web-wheels/rabbitizer-*.whl --out build/web-site --voices
       - name: Smoke test
         run: node builder/web/test/smoke.mjs build/web-site
       - uses: actions/upload-pages-artifact@v3
@@ -147,5 +149,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd dist && sha256sum * > SHA256SUMS
+          # the release's notes: the annotated tag's message (the changelog), its "v0.x: " dropped
+          notes=""
+          ref=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" -q '.object.type + " " + .object.sha')
+          if [ "${ref%% *}" = tag ]; then
+            notes=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/${ref#* }" -q .message | sed "1s/^$GITHUB_REF_NAME: *//")
+          fi
           gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --title "FF9 3DS builder $GITHUB_REF_NAME" \
-            --notes "Run the builder for your OS and point it at your own four Final Fantasy IX discs (NTSC-U; PAL English, Spanish, Italian, German or French; Japanese) (BIN/CUE, IMG/CCD or raw ISO): it writes ff9-full.cia (install with FBI) or ff9-full.3dsx (Homebrew Launcher). These files contain no game data; built from $GITHUB_SHA by this repository's workflow (see the attestations)."
+            --notes "${notes:-$GITHUB_REF_NAME}"

@@ -56,9 +56,10 @@ $('build').addEventListener('click', () => {
   $('bar').style.width = '0';
   refresh();
   const fmt = document.querySelector('input[name=fmt]:checked').value;
+  const voices = voicePacks.filter((v) => $('voice-' + v.key).checked);
   // a fresh worker for each build (the last one closed its storage when it finished): the files again, then the build
   identify();
-  worker.postMessage({ type: 'build', names: [1, 2, 3, 4].map((n) => discs[n].name), fmt });
+  worker.postMessage({ type: 'build', names: [1, 2, 3, 4].map((n) => discs[n].name), fmt, voices });
 });
 
 async function onMessage(m) {
@@ -115,6 +116,32 @@ async function offerSave(opfsName, name) {
 }
 
 refresh();
+
+// The voice packs the site carries (build_site.py --voices: the latest releases when it was published): a box each,
+// its name linking to its makers' page.
+let voicePacks = [];
+fetch('voices.json').then((r) => r.ok ? r.json() : []).then((list) => {
+  voicePacks = list;
+  const box = $('voices');
+  for (const v of list) {
+    const label = document.createElement('label');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.id = 'voice-' + v.key;
+    cb.setAttribute('aria-label', v.name);
+    const a = document.createElement('a');
+    a.href = v.site;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.textContent = v.name;
+    const info = document.createElement('span');
+    info.className = 'muted';
+    info.textContent = `${v.version}, ${Math.round(v.size / 1048576)} MB`;
+    label.append(cb, ' ', a, ' ', info);
+    box.appendChild(label);
+  }
+  $('voiceSection').hidden = !list.length;
+}).catch(() => {});
 
 // Local testing only (a page served from localhost, ?test=url,url,...): those files, read on demand by the worker,
 // instead of a file dialog, which an automated browser can't use. Anywhere else the page fetches only its own code.
