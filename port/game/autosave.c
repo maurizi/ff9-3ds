@@ -11,7 +11,11 @@
  * The game's save keeps no music either (a Moogle's field starts its own): a field that only goes on with the song
  * it was walked into with would start silent, so the song playing at the walk in is kept too and started again
  * before the field's scripts first run, which then find what they found the first time.
- * A field returned to from a battle or the card game is no entry (the game resumes it where it was): no save then. */
+ * A field returned to from a battle or the card game is no entry (the game resumes it where it was): no save then.
+ * A field's save is written only once the player has control there (CONTROL_STEPS game frames of it, the field still the
+ * one walked into): a walk in that goes straight into a scene, and from it to a battle, another field, the world map or a
+ * movie, is no place to continue from (the user's report: a save taken on the way into a scene before a boss). Until
+ * then it is held (pend); leaving the field first drops it. */
 #define M2CTX
 #include "ovl_39.h"
 #include "port_settings.h"
@@ -39,7 +43,9 @@ typedef struct {
     SaveLocation location; /* the place's name as it was, as a save's header has it (nothing shows it yet) */
     SaveData data;
 } AutoSave;
-static AutoSave file;
+static AutoSave file, pend; /* (pend: a field's, taken at its walk in, until the player has control there) */
+static int pending, control_steps;
+#define CONTROL_STEPS 15
 static int have = -1; /* a usable auto-save is on the card (-1: not looked for yet) */
 
 static void path(char *p, unsigned n) { snprintf(p, n, "%s/autosave.bin", plat_save_dir()); }
@@ -75,7 +81,8 @@ static void write_file(void) {
 #define SAVING_DRAWS 60 /* how many times the top screen's SAVING is drawn after an auto-save: two or three seconds of it,
                           * counted from when the screens are first drawn again (a field loads for a while first) */
 static int saving_left;
-static void take(void) {
+static void snapshot(void) {
+    AutoSave file; /* (into pend: written by commit) */
     GameData *gd = g_gameState->gameData;
     SaveData *d = &file.data;
     memset(&file, 0, sizeof file);
@@ -120,6 +127,14 @@ static void take(void) {
     d->items.config = *(GameConfig *)&g_gameState->config;
     memcpy(d->cards, card_getInventory(), sizeof(CardData));
     location_now(&file.location);
+    pend = file;
+    pending = 1, control_steps = 0;
+}
+static void commit(void) {
+    pending = 0;
+    port_log("autosave: %s %d\n", pend.data.state.mode == GS_MODE_WORLD ? "world" : "field",
+             pend.data.state.mode == GS_MODE_WORLD ? pend.data.state.worldId : pend.data.state.fieldId);
+    file = pend;
     write_file();
     if (have > 0) saving_left = SAVING_DRAWS;
 }
@@ -161,17 +176,27 @@ void port_autosave_field(int field) {
     saw_battle = 0;
     last_mode = GS_MODE_FIELD;
     /* (nor the field a game started from the auto-save starts in: it is that save) */
-    if (!resumed && !music_due && port_setting_get(SET_AUTOSAVE) && g_gameState->mode == GS_MODE_FIELD) take();
+    if (pending) port_log("autosave: field %d left before control, not saved\n", pend.data.state.fieldId);
+    pending = 0; /* (a field held since its walk in that never gave control: left without a save) */
+    if (!resumed && !music_due && port_setting_get(SET_AUTOSAVE) && g_gameState->mode == GS_MODE_FIELD) snapshot();
 }
 
 /* each game frame, before the scripts' objects run (field_hud.c evt_updateObjects): the world map reached */
 void port_autosave_step(void) {
     int mode = g_gameState->mode;
     if (music_due && mode == GS_MODE_FIELD) start_music();
+    if (pending) { /* (the field's save: once the player has had control there a moment; gone on leaving it first) */
+        if (mode != GS_MODE_FIELD || g_gameState->gameData->fieldId != pend.data.state.fieldId)
+            pending = 0, port_log("autosave: field %d left before control, not saved\n", pend.data.state.fieldId);
+        else if (!g_evtState || !g_evtState->controlEnabled)
+            control_steps = 0;
+        else if (++control_steps >= CONTROL_STEPS)
+            commit();
+    }
     if (mode == GS_MODE_BATTLE) saw_battle = 1;
     if (mode == GS_MODE_GAME_OVER) saw_battle = 0;
     if (mode == GS_MODE_WORLD && last_mode != GS_MODE_WORLD) {
-        if (!saw_battle && port_setting_get(SET_AUTOSAVE)) take();
+        if (!saw_battle && port_setting_get(SET_AUTOSAVE)) snapshot(), commit();
         saw_battle = 0;
     }
     if (mode == GS_MODE_FIELD || mode == GS_MODE_WORLD) last_mode = mode;
