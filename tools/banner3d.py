@@ -327,6 +327,8 @@ def _address(name, binary='main'):
                         table[f[0].strip()] = int(f[1].strip().rstrip(';'), 16)
                 break
         _SYMBOLS[key] = table
+    if name not in _SYMBOLS[key] and VERSION == 'us' and name.startswith('D_') and len(name) == 10:
+        return int(name[2:], 16)  # (an unnamed US symbol, not in the file: its placeholder name is its address)
     if name not in _SYMBOLS[key]:
         raise KeyError(f'{name} is not in the {VERSION} symbols of {binary}')
     return _SYMBOLS[key][name]
