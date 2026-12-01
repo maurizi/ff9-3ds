@@ -24,8 +24,10 @@ const char *plat_disc_pack(void); /* platform.c: where the disc pack is (the voi
 const char *plat_data_dir(void);
 
 #define CHN 1
-#define NBUF 4
+#define NBUF 6 /* (decoded ahead: 4 x 85 ms let the Old 3DS's game thread, above the decoder, starve a line) */
 #define BUF_SAMPLES 4096 /* frames: 85 ms at 48 kHz */
+#define FIRST_SAMPLES 1024 /* the first buffer's: 21 ms, the second twice that, both decoded before either plays (a
+                             * recording sounds sooner; one short buffer alone ran out before the next was decoded) */
 #define DUCK 0.45f       /* the music's volume under a voice */
 #define VOICE_STACK (32 * 1024)
 
@@ -36,6 +38,11 @@ static LightEvent kick;
 static LightLock lock;
 static volatile int quit, stop_req;
 static int playing;
+#ifdef PORT_VOICE_LOG
+long VSync(long);
+static volatile u64 asked_tick;
+#define VMS(t) ((unsigned)((svcGetSystemTick() - (t)) / (SYSCLOCK_ARM11 / 1000))) /* (when the recording playing was asked for: its start's delay logged) */
+#endif
 
 /* ---- the packs ---- */
 /* (the builder's order: voice.py PACKS; the options' VOICE PACK choices 1, 2 ...) */
@@ -197,11 +204,24 @@ static void play(Stream *s, float rate) {
     for (int i = 0; i < NBUF; i++) wbuf[i].status = NDSP_WBUF_DONE;
     playing = 1;
     duck(1);
-    int ended = 0, next = 0;
+    int ended = 0, next = 0, held = 0;
+#ifdef PORT_VOICE_LOG
+    int timed = 0;
+    u64 dec_ticks = 0;
+    u32 dec_frames = 0;
+#endif
     while (!quit && !stop_req) {
+#ifdef PORT_VOICE_LOG
+        if (!timed && held == 2 && ndspChnGetSamplePos(CHN) > 0) { /* (queued first: before, the last line's place) */
+            timed = 1;
+            port_log("voice: sounding %u ms after asked, frame %ld\n",
+                     (unsigned)((svcGetSystemTick() - asked_tick) / (SYSCLOCK_ARM11 / 1000)), VSync(-1));
+        }
+#endif
         ndspWaveBuf *b = &wbuf[next];
         if (b->status == NDSP_WBUF_DONE || b->status == NDSP_WBUF_FREE) {
             if (ended) {
+                if (held == 1) held = 2, ndspChnWaveBufAdd(CHN, &wbuf[0]); /* (all of it in the first buffer) */
                 int busy = 0;
                 for (int i = 0; i < NBUF; i++) busy |= wbuf[i].status == NDSP_WBUF_QUEUED || wbuf[i].status == NDSP_WBUF_PLAYING;
                 if (!busy) break;
@@ -209,17 +229,39 @@ static void play(Stream *s, float rate) {
                 continue;
             }
             s16 *out = pcm + next * BUF_SAMPLES * 2;
-            int n = 0;
-            while (n < BUF_SAMPLES) {
-                int r = stream_read(s, out + n * s->channels, BUF_SAMPLES - n);
+            int n = 0, want = next == 0 && !held ? FIRST_SAMPLES : held == 1 ? 2 * FIRST_SAMPLES : BUF_SAMPLES;
+#ifdef PORT_VOICE_LOG
+            u64 d0 = svcGetSystemTick();
+#endif
+            while (n < want) {
+                int r = stream_read(s, out + n * s->channels, want - n);
                 if (r <= 0) { ended = 1; break; }
                 n += r;
             }
+#ifdef PORT_VOICE_LOG
+            dec_ticks += svcGetSystemTick() - d0, dec_frames += (u32)n;
+#endif
             if (n) {
                 b->data_vaddr = out;
                 b->nsamples = (u32)n;
                 svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)out, (u32)n * 2 * s->channels); /* (the kernel's: audio.c) */
+#ifdef PORT_VOICE_LOG
+                if (held == 2) {
+                    int live = 0;
+                    for (int i = 0; i < NBUF; i++) live |= wbuf[i].status == NDSP_WBUF_QUEUED || wbuf[i].status == NDSP_WBUF_PLAYING;
+                    if (timed && !live) port_log("voice: underrun (nothing queued), frame %ld\n", VSync(-1));
+                }
+#endif
+                if (held == 0 && !ended) { /* (the first: held until the second is decoded too) */
+                    held = 1, next = (next + 1) % NBUF;
+                    continue;
+                }
+                if (held == 1) ndspChnWaveBufAdd(CHN, &wbuf[0]);
+                held = 2;
                 ndspChnWaveBufAdd(CHN, b);
+#ifdef PORT_VOICE_LOG
+                if (!timed && next <= 1) port_log("voice: first buffer queued %u ms after asked\n", VMS(asked_tick));
+#endif
                 next = (next + 1) % NBUF;
             }
         } else {
@@ -228,7 +270,8 @@ static void play(Stream *s, float rate) {
     }
     ndspChnReset(CHN);
 #ifdef PORT_VOICE_LOG
-    port_log("voice: %s\n", ended ? "played" : "stopped");
+    port_log("voice: %s, %u ms of sound decoded in %u ms\n", ended ? "played" : "stopped", (unsigned)(dec_frames / 48),
+             (unsigned)(dec_ticks / (SYSCLOCK_ARM11 / 1000)));
 #endif
     playing = 0;
     duck(0);
@@ -249,11 +292,18 @@ static void play_next(int pack, u32 offset, u32 size, const char *path) {
         op_free(s.op);
         return;
     }
+#ifdef PORT_VOICE_LOG
+    u64 t0 = asked_tick;
+    port_log("voice: woke %u ms after asked\n", VMS(t0));
+#endif
     u8 *buf = malloc(size);
     if (!buf) return;
     LightLock_Lock(&lock); /* (ctr_voice_section reads the same file) */
     int ok = !fseek(packs[pack].f, (long)offset, SEEK_SET) && fread(buf, 1, size, packs[pack].f) == size;
     LightLock_Unlock(&lock);
+#ifdef PORT_VOICE_LOG
+    port_log("voice: read %u bytes, %u ms after asked\n", (unsigned)size, VMS(t0));
+#endif
     if (!ok) {
         free(buf);
         return;
@@ -263,6 +313,9 @@ static void play_next(int pack, u32 offset, u32 size, const char *path) {
     if (ov_open_callbacks(&m, &s.vf, NULL, 0, cb) == 0) {
         vorbis_info *vi = ov_info(&s.vf, -1);
         s.channels = vi && vi->channels == 1 ? 1 : 2;
+#ifdef PORT_VOICE_LOG
+        port_log("voice: opened (%d ch, %ld Hz), %u ms after asked\n", s.channels, vi ? vi->rate : 0, VMS(t0));
+#endif
         if (vi && vi->channels <= 2) play(&s, (float)vi->rate);
         ov_clear(&s.vf);
     } else {
@@ -321,7 +374,17 @@ void ctr_voice_play(unsigned h) {
         if (!pcm) return;
         s32 prio = 0x30;
         svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
-        thread = threadCreate(voice_main, NULL, VOICE_STACK, prio - 1, ctr_is_new3ds() ? 2 : 1, false);
+        /* New 3DS: core 2, a whole one. Old 3DS: core 0 just below the game, in its waits for the VBlank: core 1 is
+         * the scene walk's and the sound mixer's, above it (Old 3DS 2026-11-30, KupoMail: cries sounding 250 ms after
+         * the hit, up to 2.2 s, and lines with gaps; on core 0, 100 ms, 137 at most, no gaps in battle) */
+        int n3 = ctr_is_new3ds();
+        int core = n3 ? 2 : 0, tprio = n3 ? prio - 1 : prio + 1;
+#ifdef PORT_VOICE_LOG
+        const char *vc = getenv("FF9_VOICE_CORE"); /* (a test knob: 1 = core 1 above the game, as before) */
+        if (vc && *vc == '1' && !n3) core = 1, tprio = prio - 1;
+        port_log("voice: thread on core %d, priority %d (the game's %d)\n", core, (int)tprio, (int)prio);
+#endif
+        thread = threadCreate(voice_main, NULL, VOICE_STACK, tprio, core, false);
         if (!thread) return;
     }
     LightLock_Lock(&lock);
@@ -333,6 +396,9 @@ void ctr_voice_play(unsigned h) {
         want.pack = (int)(h >> 24), want.offset = e->offset, want.size = e->size;
     }
     have_next = 1;
+#ifdef PORT_VOICE_LOG
+    asked_tick = svcGetSystemTick();
+#endif
     stop_req = playing; /* (a line already playing gives way) */
     LightLock_Unlock(&lock);
     LightEvent_Signal(&kick);

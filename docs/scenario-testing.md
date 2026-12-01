@@ -219,6 +219,7 @@ Fixtures use `key=value`, with comments beginning with `#`:
 | `event.OFFSET` | Set an individual event byte, offsets 0–0x7ff |
 | `setting.NAME` | An option for this run only (its name in settings.cfg: `setting.voice_pack=2`), not written to the card |
 | `setting_at.NAME` | `V@FRAME`: that option changed at that frame wherever the game is (as its menu would), for this run only |
+| `env.NAME` | An environment value for this run, for the test knobs the port reads with `getenv` (e.g. `env.FF9_VOICE_CORE=0` in a VOICELOG build) |
 | `characters` | Exact 9 × 0x90-byte canonical character records |
 | `events` | Exact 0x800-byte canonical event variables |
 | `seed` | Override initialization RNG seed; defaults to 1 |

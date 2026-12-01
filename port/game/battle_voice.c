@@ -383,7 +383,7 @@ static void play_rule(Rule *r) {
     }
     cur_kind = 2, cur_prio = r->priority;
 #ifdef PORT_VOICE_LOG
-    port_log("voice: battle cry %u (rule %d)\n", r->cries[i], (int)(r - rules));
+    port_log("voice: battle cry %u (rule %d, moment %d), frame %ld\n", r->cries[i], (int)(r - rules), r->moment, VSync(-1));
 #endif
     ctr_voice_play(h);
 }

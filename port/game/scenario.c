@@ -77,6 +77,7 @@ void port_scenario_load(const char *path) {
         else if(!__builtin_strcmp(s,"wmpos")) { if(sscanf(eq,"%d,%d,%d,%d,%d",&scenario.wm_x,&scenario.wm_y,&scenario.wm_z,&scenario.wm_rot,&scenario.wm_yaw)!=5) port_fatal("scenario: wmpos needs five numbers"); scenario.wm_set=1; }
         else if(!__builtin_strncmp(s,"fieldvar.",9) && scenario.fvar_n<8) {scenario.fvar[scenario.fvar_n][0]=number(s+9,0,0x4F);scenario.fvar[scenario.fvar_n++][1]=number(eq,0,255);}
         else if(!__builtin_strncmp(s,"setting.",8)) { int k=port_setting_index(s+8); if(k<0) port_fatal("scenario: no setting %s",s+8); port_setting_put(k,number(eq,-1000,1000)); } /* (this run's, not written to settings.cfg) */
+        else if(!__builtin_strncmp(s,"env.",4)) setenv(s+4,eq,1); /* (a test knob the port reads with getenv) */
         else if(!__builtin_strncmp(s,"setting_at.",11)) { char *at=__builtin_strchr(eq,'@'); int k=port_setting_index(s+11); if(k<0 || !at) port_fatal("scenario: setting_at.NAME=V@FRAME"); *at=0; port_setting_at(k,number(eq,-1000,1000),number(at+1,0,10000000)); }
         else if(!__builtin_strcmp(s,"talk_auction")) scenario.talk_auction=number(eq,0,1);
         else if(!__builtin_strcmp(s,"quina")) scenario.quina=number(eq,0,1);
