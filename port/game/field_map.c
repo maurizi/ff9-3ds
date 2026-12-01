@@ -32,6 +32,10 @@ static int ram_ok(const void *p, unsigned size) {
      * could wrap: a pointer of -1 (field 1756's battle UI pointer, outside a battle) passed, and faulted at 0x12B4) */
 }
 
+/* (the field's script: in psx_ram, or a voice pack's copy given in its place, port/game/voice_scenes.c) */
+int port_voice_scenes_holds(const void *p, unsigned size);
+static int script_ok(const void *p, unsigned size) { return ram_ok(p, size) || port_voice_scenes_holds(p, size); }
+
 static int bound_tri(const BgiTriangle *t) {
     return (t->flags & BGI_FLAG_ACTIVE) && !((t->flags >> 8) & BGI_MASK_NO_PLAYER);
 }
@@ -149,7 +153,7 @@ static int region_is_exit(int entry);
 
 static void collect_exits(void) {
     n_exits = 0;
-    if (!ram_ok(g_evtScripts, 8)) return;
+    if (!script_ok(g_evtScripts, 8)) return;
     int guard = 0;
     for (EvtListNode *nd = evt_getObjectList(); ram_ok(nd, sizeof *nd) && n_exits < 16 && guard++ < 64; nd = nd->next) {
         EvtObject *o = nd->obj;
@@ -245,9 +249,9 @@ static int player_triangle(EvtObject *pl) {
 
 /* whether the script entry's tag-2 function goes to another field or the world map (a literal 2B / B6 in it) */
 static int region_is_exit(int entry) {
-    if (!ram_ok(g_evtScripts + entry * 8, 8)) return 0;
+    if (!script_ok(g_evtScripts + entry * 8, 8)) return 0;
     u8 *h = g_evtScripts + *(u16 *)(g_evtScripts + entry * 8);
-    if (!ram_ok(h, *(u16 *)(g_evtScripts + entry * 8 + 2))) return 0;
+    if (!script_ok(h, *(u16 *)(g_evtScripts + entry * 8 + 2))) return 0;
     int size = *(u16 *)(g_evtScripts + entry * 8 + 2), n = *(u16 *)h >> 8;
     u16 *p = (u16 *)(h + 2);
     for (int i = 0; i < n; i++) {
@@ -342,10 +346,10 @@ static int next_ins(const u8 *c, int i, int end) {
 
 /* the code of entry's function tag: [*start, *end) from g_evtScripts; 0 if none */
 static int function_of(int entry, int tag, const u8 **code, int *start, int *end) {
-    if (entry < 0 || entry > 0xFF || !ram_ok(g_evtScripts + entry * 8, 8)) return 0;
+    if (entry < 0 || entry > 0xFF || !script_ok(g_evtScripts + entry * 8, 8)) return 0;
     u8 *h = g_evtScripts + *(u16 *)(g_evtScripts + entry * 8);
     int size = *(u16 *)(g_evtScripts + entry * 8 + 2), n = *(u16 *)h >> 8;
-    if (!ram_ok(h, size) || 2 + n * 4 > size) return 0;
+    if (!script_ok(h, size) || 2 + n * 4 > size) return 0;
     u16 *p = (u16 *)(h + 2);
     for (int i = 0; i < n; i++) {
         if (p[i * 2] != tag) continue;
@@ -776,8 +780,19 @@ static int sc_read(EvtObject *o, int nv, int bank, int type, int idx, s32 *out) 
     return 1;
 }
 
+static int sc_sim, sc_sim_changed; /* (the hand-off's run: one value a variable, its changes noted) */
 static int sc_write(EvtObject *o, int *nv, int bank, int type, int idx, s32 val, int known) {
     const int n = *nv;
+    if (sc_sim) {
+        const int uid = bank >= 2 && o ? o->uid : 0;
+        for (int k = 0; k < n; k++)
+            if (sc_ov[k].bank == bank && sc_ov[k].type == type && sc_ov[k].idx == idx && sc_ov[k].uid == uid) {
+                if (sc_ov[k].v != val || sc_ov[k].known != known) sc_sim_changed = 1;
+                sc_ov[k].v = val, sc_ov[k].known = (u8)known;
+                return 1;
+            }
+        sc_sim_changed = 1;
+    }
     if (n == SC_OV) return 0;
     sc_ov[n].bank = (u8)bank, sc_ov[n].type = (u8)type, sc_ov[n].idx = (u16)idx;
     sc_ov[n].uid = (u8)(bank >= 2 && o ? o->uid : 0), sc_ov[n].v = val, sc_ov[n].known = (u8)known;
@@ -847,10 +862,14 @@ static int sc_expr(EvtObject *o, int *nv, const u8 *c, int *pi, int end, s32 *va
             const s32 x = st[sp - 1].v;
             st[sp - 1].v = b == 0x0E ? !x : b == 0x10 ? ~x : -x;
             st[sp - 1].isvar = 0;
-        } else if (b >= 0x04 && b <= 0x07) { /* (++ and --) */
+        } else if (b >= 0x04 && b <= 0x07) { /* (++ and --: 04 / 05 after, 06 / 07 before) */
             if (sp < 1 || !st[sp - 1].isvar) return 0;
-            if (!sc_write(o, nv, st[sp - 1].bank, st[sp - 1].type, st[sp - 1].idx, 0, 0)) return 0;
-            st[sp - 1].known = 0, st[sp - 1].isvar = 0;
+            /* (the walk: unknown after, a loop counting being one path whatever the count; the hand-off's run counts,
+             * the actors' meeting points (each counting a shared byte down, then waiting for 0) passed) */
+            const int k = sc_sim && st[sp - 1].known;
+            const s32 old = st[sp - 1].v, nw = b == 0x04 || b == 0x06 ? old + 1 : old - 1;
+            if (!sc_write(o, nv, st[sp - 1].bank, st[sp - 1].type, st[sp - 1].idx, nw, k)) return 0;
+            st[sp - 1].v = b <= 0x05 ? old : nw, st[sp - 1].known = (u8)k, st[sp - 1].isvar = 0;
         } else if (b == 0x62 || b == 0x63 || b == 0x50 || b == 0x51 || b == 0x4F || b == 0x58 || b == 0x59 || b == 0x6B ||
                    b == 0x6D || b == 0x6A || b == 0x64 || b == 0x65 || b == 0x52 || b == 0x53 || b == 0x6E || b == 0x6F ||
                    b == 0x70 || b == 0x71 || b == 0x61 || b == 0x60 || b == 0x4D || b == 0x2A) { /* (functions of one value) */
@@ -899,7 +918,8 @@ static int sc_walk2(EvtObject *o, const u8 *c, int i, int end, int nv, int depth
         const int op = c[i];
         switch (op) {
         case 0x2E: return SC_ENABLE;
-        case 0x28: case 0x2A: case 0x2B: case 0x8C: case 0xB6: case 0xF5: return SC_FAIL; /* (leaves the field) */
+        /* (leaves the field: a movie, a battle, another field, a disc change, the world map, game over) */
+        case 0x28: case 0x2A: case 0x2B: case 0x8C: case 0xAC: case 0xB6: case 0xF5: return SC_FAIL;
         case 0x04: return SC_NONE;
         case 0x0B: case 0x0D: case 0x16: case 0x18: case 0x1A: case 0x43: case 0x97: return SC_FAIL;
         case 0x1C: if (i + 2 < end && c[i + 1] == 0 && c[i + 2] == 0xFF) return SC_NONE; break; /* (deletes itself) */
@@ -952,6 +972,168 @@ static int sc_walk2(EvtObject *o, const u8 *c, int i, int end, int nv, int depth
     return i < 0 ? SC_FAIL : SC_NONE;
 }
 
+/* ---- the hand-off: control taken by one object and given back by another ----
+ * (the user's report: Alexandria's rooftops, field 116, Puck's chats. An actor reaching a point takes control and
+ * sets "step done" (Fbit 0xE7); the field's coordinator (entry 0) moves its step counter (Fu8 0x18) on; every actor's
+ * loop switches on the step, Puck's talks in the next one, and a later step gives control back.) When the walk of the
+ * taker can't show control comes back, the field's objects are run forward together from where each stands: what
+ * one sets the others read, a branch only where its condition is known (a position, a random number: that object
+ * stops there), a jump back (a loop waiting on something) ending the object's turn. Control is given back if some
+ * object reaches ENABLE_CONTROL before any leaves the field, and nothing has changed for a whole round means no. */
+#define SIM_OBJS 32
+#define SIM_DEPTH 4
+typedef struct { EvtObject *o; const u8 *c; int i, end; } SimFrame;
+typedef struct { SimFrame f[SIM_DEPTH]; int sp, done; } SimObj;
+enum { SIM_YIELD, SIM_DONE, SIM_ENABLE, SIM_LEAVE };
+static int sim_nv;
+
+/* the function of object o's script entry that ip is in: *h its script, [*s, *e) */
+static int sc_func_at(EvtObject *o, const u8 *ip, u8 **hp, int *sp, int *ep) {
+    const int entry = o->scriptIdx;
+    if (entry < 0 || entry > 0xFF || !script_ok(g_evtScripts + entry * 8, 8)) return 0;
+    u8 *h = g_evtScripts + *(u16 *)(g_evtScripts + entry * 8);
+    const int size = *(u16 *)(g_evtScripts + entry * 8 + 2), n = *(u16 *)h >> 8;
+    if (!script_ok(h, size) || 2 + n * 4 > size || ip <= h || ip >= h + size) return 0;
+    const int at = (int)(ip - h);
+    const u16 *p = (const u16 *)(h + 2);
+    int s = -1, e = size;
+    for (int k = 0; k < n; k++)
+        if (p[k * 2 + 1] + 2 <= at && p[k * 2 + 1] + 2 > s) s = p[k * 2 + 1] + 2;
+    for (int k = 0; k < n; k++)
+        if (p[k * 2 + 1] + 2 > s && p[k * 2 + 1] + 2 < e) e = p[k * 2 + 1] + 2;
+    if (s < 0) return 0;
+    *hp = h, *sp = s, *ep = e;
+    return 1;
+}
+
+/* one turn of an object: up to a wait (a frame or more passes), a jump back (a loop) or a condition it can't read (it
+ * stays there, read again next turn: another object may set it) */
+static SimObj *sim_objs;
+static int sim_n;
+static int sim_run(SimObj *so, int *budget) {
+    s32 cond = 0;
+    int known = 0, expr_at = -1;
+    for (int ops = 0; ops < 400 && *budget > 0; ops++, (*budget)--) {
+        SimFrame *f = &so->f[so->sp];
+        const u8 *c = f->c;
+        const int i = f->i;
+        if (i < 0 || i >= f->end) break;
+        const int op = c[i];
+        switch (op) {
+        case 0x22: case 0x23: case 0x1F: case 0x41: case 0x50: case 0x54: /* (WAIT, a walk, a message, an animation, a
+                                                                           * turn, a window: time passes) */
+            f->i = next_ins(c, i, f->end);
+            return SIM_YIELD;
+        case 0x2E: return SIM_ENABLE;
+        case 0x28: case 0x2A: case 0x2B: case 0x8C: case 0xAC: case 0xB6: case 0xF5: return SIM_LEAVE;
+        case 0x04:
+            if (so->sp) { so->sp--, known = 0; continue; }
+            so->done = 1;
+            return SIM_DONE;
+        case 0x1C:
+            if (i + 2 < f->end && c[i + 1] == 0 && c[i + 2] == 0xFF) { so->done = 1; return SIM_DONE; }
+            break;
+        case 0x01: case 0x02: case 0x03: {
+            const int to = i + 3 + (s16)(c[i + 1] | c[i + 2] << 8);
+            if (op != 0x01 && !known) {
+                if (expr_at < 0) { so->done = 1; return SIM_DONE; }
+                f->i = expr_at;
+                return SIM_YIELD;
+            }
+            const int take = op == 0x01 || (op == 0x03) == (cond != 0);
+            f->i = take ? to : i + 3, known = 0;
+            if (take && to <= i) return SIM_YIELD; /* (a loop: the others' turn) */
+            continue;
+        }
+        case 0x05: {
+            int j = i + 1;
+            if (!sc_expr(f->o, &sim_nv, c, &j, f->end, &cond, &known)) { so->done = 1; return SIM_DONE; }
+            f->i = j, expr_at = i;
+            continue;
+        }
+        case 0x06: {
+            if (!known) { if (expr_at < 0) so->done = 1; else f->i = expr_at; return so->done ? SIM_DONE : SIM_YIELD; }
+            const int n = c[i + 1], base = i + 4;
+            int to = base + (c[i + 2] | c[i + 3] << 8);
+            for (int k = 0; k < n; k++)
+                if ((c[base + 4 * k] | c[base + 4 * k + 1] << 8) == (cond & 0xFFFF)) to = base + (c[base + 4 * k + 2] | c[base + 4 * k + 3] << 8);
+            f->i = to, known = 0;
+            if (to <= i) return SIM_YIELD;
+            continue;
+        }
+        case 0x0B: { /* (u8 n, s16 base, default and n offsets from the byte after the op: edis.py) */
+            if (!known) { if (expr_at < 0) so->done = 1; else f->i = expr_at; return so->done ? SIM_DONE : SIM_YIELD; }
+            const int n = c[i + 1], base = c[i + 2] | (s8)c[i + 3] << 8, k = cond - base;
+            const int to = i + 1 + (k >= 0 && k < n ? c[i + 6 + 2 * k] | c[i + 7 + 2 * k] << 8 : c[i + 4] | c[i + 5] << 8);
+            f->i = to, known = 0;
+            if (to <= i) return SIM_YIELD;
+            continue;
+        }
+        case 0x0D: so->done = 1; return SIM_DONE;
+        case 0x10: case 0x12: case 0x14: { /* (a request: the object asked runs the function, as its own steps; 14 waits for
+                                            * it, the asker's own steps then; 10 and 12 don't, the asked object's) */
+            if (i + 4 >= f->end || c[i + 1] != 0) { so->done = 1; return SIM_DONE; }
+            const int uid = c[i + 3] == 0xFF ? f->o->uid : c[i + 3] == 0xFA ? g_evtState->playerUid : c[i + 3];
+            EvtObject *to = obj_of_uid(uid);
+            const u8 *c2;
+            int s2, e2;
+            if (!to || !function_of(to->scriptIdx, c[i + 4], &c2, &s2, &e2)) break;
+            SimObj *t = so;
+            if (op != 0x14)
+                for (int k = 0; k < sim_n; k++)
+                    if (sim_objs[k].f[0].o == to) t = &sim_objs[k];
+            if (t->sp + 1 >= SIM_DEPTH) break;
+            f->i = next_ins(c, i, f->end), known = 0, expr_at = -1;
+            if (t != so) t->done = 0;
+            t->sp++;
+            t->f[t->sp] = (SimFrame){to, c2, s2, e2};
+            if (t != so) continue;
+            continue;
+        }
+        default: break;
+        }
+        known = 0, expr_at = -1;
+        f->i = next_ins(c, i, f->end);
+    }
+    if (so->f[so->sp].i < 0) so->done = 1;
+    return so->done ? SIM_DONE : SIM_YIELD;
+}
+
+static int sc_handoff(EvtObject *taker, const u8 *h, int at, int e) {
+    static SimObj objs[SIM_OBJS];
+    int n = 0, guard = 0, result = 0;
+    objs[n++] = (SimObj){{{taker, h, at, e}}, 0, 0};
+    for (EvtListNode *nd = evt_getObjectList(); ram_ok(nd, sizeof *nd) && guard++ < 64 && n < SIM_OBJS; nd = nd->next) {
+        EvtObject *o = nd->obj;
+        u8 *h2;
+        int s2, e2;
+        if (o == taker || !ram_ok(o, sizeof *o) || !script_ok(o->ip, 1) || !sc_func_at(o, o->ip, &h2, &s2, &e2)) continue;
+        objs[n++] = (SimObj){{{o, h2, (int)(o->ip - h2), e2}}, 0, 0};
+    }
+    sc_sim = 1, sim_nv = 0, sim_objs = objs, sim_n = n;
+    int budget = 40000;
+    static int last_i[SIM_OBJS], last_sp[SIM_OBJS];
+    for (int k = 0; k < n; k++) last_i[k] = -1;
+    for (int round = 0; round < 1000 && budget > 0 && !result; round++) {
+        int alive = 0, moved = 0;
+        sc_sim_changed = 0;
+        for (int k = 0; k < n && !result; k++) {
+            if (objs[k].done) continue;
+            alive++;
+            const int r = sim_run(&objs[k], &budget);
+            if (r == SIM_ENABLE) result = 1;
+            else if (r == SIM_LEAVE) result = -1;
+            const int i = objs[k].f[objs[k].sp].i;
+            if (i != last_i[k] || objs[k].sp != last_sp[k]) moved = 1;
+            last_i[k] = i, last_sp[k] = objs[k].sp;
+        }
+        if (!alive || (round > 0 && !sc_sim_changed && !moved)) break; /* (everyone waiting where it was, on what the
+                                                                         * run can't tell) */
+    }
+    sc_sim = 0;
+    return result == 1;
+}
+
 /* As the control-off instruction runs (config/patches.txt, event.c's EVT_OP_DISABLE_CONTROL, control still on then):
  * the running object (g_evtCurObj, its instruction just past the op) walked from there. Asked at that moment, not a
  * VBlank later from where the objects then stand: a frame on, Puck's script was already inside the function it
@@ -962,12 +1144,12 @@ void port_control_taken(void) {
         return;
     scene_verdict = 0;
     EvtObject *o = g_evtCurObj;
-    if (!ram_ok(o, sizeof *o) || !ram_ok(o->ip, 1)) return;
+    if (!ram_ok(o, sizeof *o) || !script_ok(o->ip, 1)) return;
     const int entry = o->scriptIdx;
-    if (!ram_ok(g_evtScripts + entry * 8, 8)) return;
+    if (!script_ok(g_evtScripts + entry * 8, 8)) return;
     u8 *h = g_evtScripts + *(u16 *)(g_evtScripts + entry * 8);
     const int size = *(u16 *)(g_evtScripts + entry * 8 + 2), n = *(u16 *)h >> 8;
-    if (!ram_ok(h, size) || 2 + n * 4 > size || o->ip <= h || o->ip >= h + size) return;
+    if (!script_ok(h, size) || 2 + n * 4 > size || o->ip <= h || o->ip >= h + size) return;
     int at = (int)(o->ip - h);
     /* (the interpreter has read the next op's first byte too as the op runs: ip two past it, the control-off op being
      * one byte; one past or on it also taken) */
@@ -982,11 +1164,12 @@ void port_control_taken(void) {
     if (s < 0) return;
     sc_steps = 0, sc_level = 0;
     const int r = sc_walk(o, h, at, e, 0, 0, 0, 0);
-    scene_verdict = r == SC_ENABLE;
+    const int handed = r != SC_ENABLE && sc_handoff(o, h, at, e);
+    scene_verdict = r == SC_ENABLE || handed;
     { /* (in the log: which script took control, and the answer; a report of the field screen checked from it) */
         void port_log(const char *, ...);
         port_log("scene: field %d object %d function at %d took control: %s\n", g_gameState->gameData->fieldId, o->uid, s,
-                 r == SC_ENABLE ? "gives it back here" : "cutscene");
+                 r == SC_ENABLE ? "gives it back here" : handed ? "another object gives it back here" : "cutscene");
     }
 }
 

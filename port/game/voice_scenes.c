@@ -110,6 +110,13 @@ int port_voice_scenes_present(void) {
 static u8 *orig, *copy, text_mod; /* the field's PS1 script, and the copy of the mod's given in its place */
 static unsigned copy_size, copy_cap;
 
+/* whether [p, p + size) is inside the mod's script given in the PS1's place (field_map.c reads the field's script, and
+ * checked it was in psx_ram: in a field a pack rewrites, its exits and its scripted moments went unread) */
+int port_voice_scenes_holds(const void *p, unsigned size) {
+    const u8 *b = p;
+    return copy && b >= copy && b <= copy + copy_size && size <= (unsigned)(copy + copy_size - b);
+}
+
 /* the size of the pack's largest script */
 static unsigned largest_script(void) {
     unsigned top = 0;

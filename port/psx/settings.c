@@ -16,7 +16,8 @@ static const char *const names[SET_COUNT] = {"depth", "sharp", "voice", "fast", 
 static const int defaults[SET_COUNT] = {1, 0, 100, 0, 0, 1, 100, 100, 100, 0, 0, 0, 0, 0, 1, 1, 1};
 static int values[SET_COUNT], loaded, fixed, dirty;
 __attribute__((weak)) int ctr_is_new3ds(void); /* (the 3DS's platform.c; the PC build has every option) */
-__attribute__((weak)) int port_voice_packs(void) { return 0; } /* (the 3DS's voice.c) */
+/* (the 3DS's voice.c; the PC build's: pack 1 with a test's FF9_VOICE_SCENES, voice_scenes.c) */
+__attribute__((weak)) int port_voice_packs(void) { return getenv("FF9_VOICE_SCENES") ? 1 : 0; }
 __attribute__((weak)) int port_voice_scenes_present(void) { return 0; } /* (port/game/voice_scenes.c) */
 
 static void take(const char *line) {
