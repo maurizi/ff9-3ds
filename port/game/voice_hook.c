@@ -18,10 +18,10 @@ __attribute__((weak)) unsigned ctr_voice_find(unsigned bank, unsigned message, c
     (void)bank, (void)message, (void)suffix;
     return 0;
 }
-__attribute__((weak)) void ctr_voice_play(unsigned h) { (void)h; }
-__attribute__((weak)) int ctr_voice_busy(void) { return 0; }
+__attribute__((weak)) void ctr_voice_play_on(int slot, unsigned h) { (void)slot, (void)h; }
+__attribute__((weak)) int ctr_voice_busy_on(int slot) { (void)slot; return 0; }
 __attribute__((weak)) int ctr_voice_convention(void) { return 0; }
-__attribute__((weak)) void ctr_voice_stop(void) {}
+__attribute__((weak)) void ctr_voice_stop_on(int slot) { (void)slot; }
 void port_log(const char *fmt, ...);
 s32 msg_getChoiceIndex(void);
 
@@ -83,15 +83,18 @@ static unsigned text_bank(void) {
  *   line finish; in 2023 an answer cut it short);
  * - the Festival of the Hunt's scores (area 276, story 3171-3179, messages 540-547: one per contestant):
  *   "_taken_<n>" when the contestant takes the lead, "_held_<n>" when the same one scores again, n counting each.
- * The pack's names are lower case (voice.py). */
+ * The pack's names are lower case (voice.py).
+ * Each window has its own (vws[window]) and its voice its own channel: two windows up at once, two characters speaking
+ * together (Zidane and Dagger boarding the cargo ship at Dali, the user's report), both are heard, as in Memoria. */
 #define VARIANTS 4
-static struct {
+typedef struct {
     int id, msg, bank, uid, multi, page, conv;
     int opt, opt_done, main_on; /* the answer the cursor is on, whether its recording was tried, the line playing */
     int auto_wait;              /* the line's recording ended before its text was out (auto advance waits for it) */
     char names[VARIANTS][24];   /* the names tried for the line, in order (the answers' are these + "_<n>") */
     int n;
-} vw = {.id = -1};
+} VoicedWindow;
+static VoicedWindow vws[VOICE_WINDOWS] = {[0 ... VOICE_WINDOWS - 1] = {.id = -1}};
 static int hunt_last = -1;
 static unsigned char hunt_taken[8], hunt_held[8];
 
@@ -128,105 +131,110 @@ static int speaker(int id) {
 }
 
 /* the names of the line's recording for the page showing, best first, and the first the pack has played */
-static void voice_page(void) {
+static void voice_page(VoicedWindow *vw) {
     char pg[8] = "";
-    vw.n = 0;
-    vw.main_on = 0;
-    vw.auto_wait = 0;
-    vw.opt = -1;
-    if (vw.multi) __builtin_snprintf(pg, sizeof pg, vw.conv == 1 ? "_%d" : "_p%d", vw.page);
-    if (vw.conv == 1) { /* (2023: the object's variant if the pack has it, with the page after it) */
+    vw->n = 0;
+    vw->main_on = 0;
+    vw->auto_wait = 0;
+    vw->opt = -1;
+    if (vw->multi) __builtin_snprintf(pg, sizeof pg, vw->conv == 1 ? "_%d" : "_p%d", vw->page);
+    if (vw->conv == 1) { /* (2023: the object's variant if the pack has it, with the page after it) */
         char alt[12];
-        __builtin_snprintf(alt, sizeof alt, "_%d", vw.uid);
-        int has = vw.uid >= 0 && ctr_voice_find(vw.bank, vw.msg, alt);
-        __builtin_snprintf(vw.names[vw.n++], sizeof vw.names[0], "%s%s", has ? alt : "", pg);
+        __builtin_snprintf(alt, sizeof alt, "_%d", vw->uid);
+        int has = vw->uid >= 0 && ctr_voice_find(vw->bank, vw->msg, alt);
+        __builtin_snprintf(vw->names[vw->n++], sizeof vw->names[0], "%s%s", has ? alt : "", pg);
     } else {
-        if (vw.bank == 276 && vw.msg >= 540 && vw.msg <= 547 && g_evtGlobalVars.h[0] > 3170 && g_evtGlobalVars.h[0] < 3180) {
-            int k = vw.msg - 540, held = vw.msg == hunt_last;
+        if (vw->bank == 276 && vw->msg >= 540 && vw->msg <= 547 && g_evtGlobalVars.h[0] > 3170 && g_evtGlobalVars.h[0] < 3180) {
+            int k = vw->msg - 540, held = vw->msg == hunt_last;
             unsigned char *count = held ? &hunt_held[k] : &hunt_taken[k];
-            __builtin_snprintf(vw.names[vw.n++], sizeof vw.names[0], held ? "_held_%d" : "_taken_%d", *count);
+            __builtin_snprintf(vw->names[vw->n++], sizeof vw->names[0], held ? "_held_%d" : "_taken_%d", *count);
             if (*count < 255) (*count)++;
-            hunt_last = vw.msg;
+            hunt_last = vw->msg;
         }
-        if (vw.uid >= 0) __builtin_snprintf(vw.names[vw.n++], sizeof vw.names[0], "_id%d%s", vw.uid, pg);
-        __builtin_snprintf(vw.names[vw.n++], sizeof vw.names[0], "%s", pg);
+        if (vw->uid >= 0) __builtin_snprintf(vw->names[vw->n++], sizeof vw->names[0], "_id%d%s", vw->uid, pg);
+        __builtin_snprintf(vw->names[vw->n++], sizeof vw->names[0], "%s", pg);
     }
-    for (int i = 0; i < vw.n; i++) {
-        unsigned h = ctr_voice_find(vw.bank, (unsigned)vw.msg, vw.names[i]);
+    for (int i = 0; i < vw->n; i++) {
+        unsigned h = ctr_voice_find(vw->bank, (unsigned)vw->msg, vw->names[i]);
         if (h) {
 #ifdef PORT_VOICE_LOG
-            port_log("voice: va_%d%s\n", vw.msg, vw.names[i]);
+            port_log("voice: va_%d%s\n", vw->msg, vw->names[i]);
 #endif
-            ctr_voice_play(h);
-            vw.main_on = 1;
+            ctr_voice_play_on(vw->id, h);
+            vw->main_on = 1;
             return;
         }
     }
-    ctr_voice_stop();
+    ctr_voice_stop_on(vw->id);
 }
 
 void msg_open(s32 msg, s32 id, WinLayout *l, s32 flags) {
     msg_open_game(msg, id, l, flags);
     if (id < 0 || id >= 10 || !g_msgWindows[id].open || g_msgWindows[id].msgId != msg) return; /* (not shown) */
     unsigned bank = text_bank();
+    VoicedWindow *vw = &vws[id];
 #ifdef PORT_VOICE_LOG
     port_log("voice: line %u/%d (window %d, flags %02x)\n", bank, msg, id, (unsigned)flags);
 #endif
     log_line(msg);
-    vw.conv = ctr_voice_convention();
+    vw->conv = ctr_voice_convention();
     int port_voice_scenes_shown(void);
     int shown = port_voice_scenes_shown(); /* (the field's scenes a pack's: another pack's lines don't fit them) */
-    if (!vw.conv || (shown && shown != port_setting_get(SET_VOICEPACK))) { vw.id = -1; ctr_voice_stop(); return; }
+    if (!vw->conv || (shown && shown != port_setting_get(SET_VOICEPACK))) { ctr_voice_stop_on(id); vw->id = -1; return; }
     if (bank != 276) hunt_last = -1, __builtin_memset(hunt_taken, 0, 8), __builtin_memset(hunt_held, 0, 8);
-    vw.id = id, vw.msg = msg, vw.bank = (int)bank, vw.uid = speaker(id), vw.page = 0;
-    vw.multi = page_breaks(msg, -1) > 0;
-    voice_page();
+    vw->id = id, vw->msg = msg, vw->bank = (int)bank, vw->uid = speaker(id), vw->page = 0;
+    vw->multi = page_breaks(msg, -1) > 0;
+    voice_page(vw);
 }
 
 /* each frame: the voiced line's window closed, or shows another line → its voice stops; a new page → its recording;
  * the cursor on a question's answer → the answer's */
+static void window_poll(VoicedWindow *vw);
 void port_voice_poll(void) {
     void port_battle_voice_poll(void);
     port_battle_voice_poll();
-    if (vw.id < 0) return;
-    MsgWindow *w = &g_msgWindows[vw.id];
-    if (!w->open || w->msgId != vw.msg) {
-        vw.id = -1;
-        ctr_voice_stop();
+    for (int i = 0; i < VOICE_WINDOWS; i++)
+        if (vws[i].id >= 0) window_poll(&vws[i]);
+}
+static void window_poll(VoicedWindow *vw) {
+    MsgWindow *w = &g_msgWindows[vw->id];
+    if (!w->open || w->msgId != vw->msg) {
+        ctr_voice_stop_on(vw->id);
+        vw->id = -1;
         return;
     }
-    if (vw.main_on && !ctr_voice_busy()) { /* (played to its end: auto advance, as Memoria's AutoDismiss) */
-        vw.main_on = 0;
+    if (vw->main_on && !ctr_voice_busy_on(vw->id)) { /* (played to its end: auto advance, as Memoria's AutoDismiss) */
+        vw->main_on = 0;
         if (port_setting_get(SET_VOICEAUTO) && w->waitFrames == MSGW_WAIT_INPUT && !(w->flags & (MSGW_CHOICE | MSGW_NO_INPUT)))
             w->waitFrames = 1; /* (what Cross does: msg_input) */
-        else vw.auto_wait = 1;
+        else vw->auto_wait = 1;
     }
-    if (vw.auto_wait && port_setting_get(SET_VOICEAUTO) && w->waitFrames == MSGW_WAIT_INPUT &&
+    if (vw->auto_wait && port_setting_get(SET_VOICEAUTO) && w->waitFrames == MSGW_WAIT_INPUT &&
         !(w->flags & (MSGW_CHOICE | MSGW_NO_INPUT))) /* (the text still typing when it ended: once it's out) */
-        vw.auto_wait = 0, w->waitFrames = 1;
-    if (vw.multi) {
-        int page = page_breaks(vw.msg, w->pageStart);
-        if (page != vw.page) {
-            vw.page = page;
-            voice_page();
+        vw->auto_wait = 0, w->waitFrames = 1;
+    if (vw->multi) {
+        int page = page_breaks(vw->msg, w->pageStart);
+        if (page != vw->page) {
+            vw->page = page;
+            voice_page(vw);
             return;
         }
     }
-    if (!(w->flags & MSGW_CHOICE) || g_msgChoiceWindow != vw.id || w->waitFrames != MSGW_WAIT_INPUT) return;
+    if (!(w->flags & MSGW_CHOICE) || g_msgChoiceWindow != vw->id || w->waitFrames != MSGW_WAIT_INPUT) return;
     int opt = msg_getChoiceIndex();
-    if (opt != vw.opt) vw.opt = opt, vw.opt_done = 0;
-    if (vw.opt_done || (vw.main_on && vw.conv != 1)) return; /* (the line itself plays to its end first) */
-    vw.opt_done = 1;
-    for (int i = 0; i < vw.n; i++) {
+    if (opt != vw->opt) vw->opt = opt, vw->opt_done = 0;
+    if (vw->opt_done || (vw->main_on && vw->conv != 1)) return; /* (the line itself plays to its end first) */
+    vw->opt_done = 1;
+    for (int i = 0; i < vw->n; i++) {
         char name[32];
-        __builtin_snprintf(name, sizeof name, "%s_%d", vw.names[i], opt);
-        unsigned h = ctr_voice_find(vw.bank, (unsigned)vw.msg, name);
+        __builtin_snprintf(name, sizeof name, "%s_%d", vw->names[i], opt);
+        unsigned h = ctr_voice_find(vw->bank, (unsigned)vw->msg, name);
         if (h) {
 #ifdef PORT_VOICE_LOG
-            port_log("voice: va_%d%s\n", vw.msg, name);
+            port_log("voice: va_%d%s\n", vw->msg, name);
 #endif
-            vw.main_on = 0;
-            ctr_voice_play(h); /* (an answer's recording playing gives way) */
+            vw->main_on = 0;
+            ctr_voice_play_on(vw->id, h); /* (an answer's recording playing gives way) */
             return;
         }
     }

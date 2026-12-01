@@ -36,7 +36,10 @@ unsigned ctr_frames_presented(void); /* render.c: frames presented so far */
 
 /* voice.c: a voice pack's recording of a dialogue line, while its window is up */
 unsigned ctr_voice_find(unsigned bank, unsigned message, const char *suffix);
-void ctr_voice_play(unsigned h);
+void ctr_voice_play_on(int slot, unsigned h); /* (slot: the message window; VOICE_WINDOWS the battle cries') */
+int ctr_voice_busy_on(int slot);
+void ctr_voice_stop_on(int slot);
+void ctr_voice_play(unsigned h); /* (the battle cries' slot) */
 int ctr_voice_busy(void);
 int ctr_voice_convention(void);
 void *ctr_voice_section(int pack, int which, unsigned *size);

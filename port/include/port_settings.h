@@ -44,6 +44,7 @@ int port_setting_choice_ok(int k, int c);
 
 /* the voice packs the builder can put in the program (builder/ff9builder/voice.py PACKS, in its order) */
 #define VOICE_PACKS 2
+#define VOICE_WINDOWS 10 /* the game's message windows (g_msgWindows): each line's voice plays on its window's own channel */
 /* those the program has: bit i for pack i + 1, bit VOICE_PACKS for one on the SD card (port/3ds/voice.c; the PC build
  * has none) */
 int port_voice_packs(void);

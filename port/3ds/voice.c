@@ -1,9 +1,10 @@
 /* Voice acting (optional): a dialogue line's recording, played while its window is up.
  *
  * FF9 has no voices; a voice pack adds them. port/game/voice_hook.c names each line the game shows (its text bank
- * and message number) and calls ctr_voice_line; when the chosen pack has a recording of it, it plays on its own NDSP
- * channel, the music ducked under it, until the line ends or its window closes. Decoding runs on a thread on the
- * second core. No pack, no cost. The packs:
+ * and message number) and asks for it by its window; when the chosen pack has a recording of it, it plays on that
+ * window's own NDSP channel, the music ducked under it, until the line ends or its window closes. Lines in two windows
+ * at once (two characters speaking together) both play; a new line in the same window replaces the last. One thread
+ * decodes them all, a buffer each in turn. No pack, no cost. The packs:
  * - the PC release's voice mods, put in the program by the builder (builder/ff9builder/voice.py): romfs:/voice-<key>
  *   .bin (or the RomFS of ff9-full.3dsx beside a test build: the disc pack's), an index of {bank << 16 | message,
  *   offset, size} and the recordings, Ogg Vorbis (Tremor decodes them). The options' VOICE PACK picks one;
@@ -23,7 +24,8 @@
 const char *plat_disc_pack(void); /* platform.c: where the disc pack is (the voice packs are beside it) */
 const char *plat_data_dir(void);
 
-#define CHN 1
+#define SLOTS (VOICE_WINDOWS + 1) /* one per message window, and battle_voice.c's: each on its own NDSP channel */
+#define CHN0 1             /* (the first; audio.c's is 0) */
 #define NBUF 6 /* (decoded ahead: 4 x 85 ms let the Old 3DS's game thread, above the decoder, starve a line) */
 #define BUF_SAMPLES 4096 /* frames: 85 ms at 48 kHz */
 #define FIRST_SAMPLES 1024 /* the first buffer's: 21 ms, the second twice that, both decoded before either plays (a
@@ -31,17 +33,13 @@ const char *plat_data_dir(void);
 #define DUCK 0.45f       /* the music's volume under a voice */
 #define VOICE_STACK (32 * 1024)
 
-static ndspWaveBuf wbuf[NBUF];
-static s16 *pcm;
 static Thread thread;
 static LightEvent kick;
 static LightLock lock;
-static volatile int quit, stop_req;
-static int playing;
+static volatile int quit;
 #ifdef PORT_VOICE_LOG
 long VSync(long);
-static volatile u64 asked_tick;
-#define VMS(t) ((unsigned)((svcGetSystemTick() - (t)) / (SYSCLOCK_ARM11 / 1000))) /* (when the recording playing was asked for: its start's delay logged) */
+#define VMS(t) ((unsigned)((svcGetSystemTick() - (t)) / (SYSCLOCK_ARM11 / 1000))) /* (since the recording was asked for) */
 #endif
 
 /* ---- the packs ---- */
@@ -188,140 +186,156 @@ static int stream_read(Stream *s, s16 *out, int max) {
     return r < 0 ? 0 : (int)(r / (2 * s->channels));
 }
 
+/* A slot: one window's (or the battle cries') recording. The asking side (the game thread, under lock) sets asked /
+ * stop and the recording wanted; the voice thread owns the rest. */
+typedef struct {
+    int asked, stop, pack;
+    u32 offset, size;
+    char path[64];
+    volatile int playing; /* asked or sounding: ctr_voice_busy_on */
+    int open, ended, next, held;
+    Stream s;
+    Mem m;
+    u8 *buf;
+    s16 *pcm; /* NBUF buffers of BUF_SAMPLES stereo frames, allocated at the slot's first recording */
+    ndspWaveBuf wbuf[NBUF];
+#ifdef PORT_VOICE_LOG
+    u64 asked_tick, dec_ticks;
+    u32 dec_frames;
+    int timed;
+#endif
+} Slot;
+static Slot slots[SLOTS];
+
 static void duck(int on) {
     float mix[12] = {on ? DUCK : 1.0f, on ? DUCK : 1.0f};
     ndspChnSetMix(0, mix); /* (audio.c's channel: the SPU's mix) */
 }
 
-static void play(Stream *s, float rate) {
-    ndspChnReset(CHN);
-    ndspChnSetInterp(CHN, NDSP_INTERP_LINEAR);
-    ndspChnSetRate(CHN, rate);
-    ndspChnSetFormat(CHN, s->channels == 1 ? NDSP_FORMAT_MONO_PCM16 : NDSP_FORMAT_STEREO_PCM16);
-    float v = (float)port_setting_get(SET_VOICES) * 0.01f; /* (the options' voice volume, as the line starts) */
-    float mix[12] = {v, v};
-    ndspChnSetMix(CHN, mix);
-    for (int i = 0; i < NBUF; i++) wbuf[i].status = NDSP_WBUF_DONE;
-    playing = 1;
-    duck(1);
-    int ended = 0, next = 0, held = 0;
+static void slot_close(Slot *v, int i) {
+    ndspChnReset(CHN0 + i);
+    if (v->s.op) op_free(v->s.op);
+    else ov_clear(&v->s.vf);
+    free(v->buf);
+    v->buf = NULL;
+    memset(&v->s, 0, sizeof v->s);
 #ifdef PORT_VOICE_LOG
-    int timed = 0;
-    u64 dec_ticks = 0;
-    u32 dec_frames = 0;
+    port_log("voice %d: %s, %u ms of sound decoded in %u ms\n", i, v->ended ? "played" : "stopped",
+             (unsigned)(v->dec_frames / 48), (unsigned)(v->dec_ticks / (SYSCLOCK_ARM11 / 1000)));
 #endif
-    while (!quit && !stop_req) {
-#ifdef PORT_VOICE_LOG
-        if (!timed && held == 2 && ndspChnGetSamplePos(CHN) > 0) { /* (queued first: before, the last line's place) */
-            timed = 1;
-            port_log("voice: sounding %u ms after asked, frame %ld\n",
-                     (unsigned)((svcGetSystemTick() - asked_tick) / (SYSCLOCK_ARM11 / 1000)), VSync(-1));
-        }
-#endif
-        ndspWaveBuf *b = &wbuf[next];
-        if (b->status == NDSP_WBUF_DONE || b->status == NDSP_WBUF_FREE) {
-            if (ended) {
-                if (held == 1) held = 2, ndspChnWaveBufAdd(CHN, &wbuf[0]); /* (all of it in the first buffer) */
-                int busy = 0;
-                for (int i = 0; i < NBUF; i++) busy |= wbuf[i].status == NDSP_WBUF_QUEUED || wbuf[i].status == NDSP_WBUF_PLAYING;
-                if (!busy) break;
-                svcSleepThread(10000000);
-                continue;
-            }
-            s16 *out = pcm + next * BUF_SAMPLES * 2;
-            int n = 0, want = next == 0 && !held ? FIRST_SAMPLES : held == 1 ? 2 * FIRST_SAMPLES : BUF_SAMPLES;
-#ifdef PORT_VOICE_LOG
-            u64 d0 = svcGetSystemTick();
-#endif
-            while (n < want) {
-                int r = stream_read(s, out + n * s->channels, want - n);
-                if (r <= 0) { ended = 1; break; }
-                n += r;
-            }
-#ifdef PORT_VOICE_LOG
-            dec_ticks += svcGetSystemTick() - d0, dec_frames += (u32)n;
-#endif
-            if (n) {
-                b->data_vaddr = out;
-                b->nsamples = (u32)n;
-                svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)out, (u32)n * 2 * s->channels); /* (the kernel's: audio.c) */
-#ifdef PORT_VOICE_LOG
-                if (held == 2) {
-                    int live = 0;
-                    for (int i = 0; i < NBUF; i++) live |= wbuf[i].status == NDSP_WBUF_QUEUED || wbuf[i].status == NDSP_WBUF_PLAYING;
-                    if (timed && !live) port_log("voice: underrun (nothing queued), frame %ld\n", VSync(-1));
-                }
-#endif
-                if (held == 0 && !ended) { /* (the first: held until the second is decoded too) */
-                    held = 1, next = (next + 1) % NBUF;
-                    continue;
-                }
-                if (held == 1) ndspChnWaveBufAdd(CHN, &wbuf[0]);
-                held = 2;
-                ndspChnWaveBufAdd(CHN, b);
-#ifdef PORT_VOICE_LOG
-                if (!timed && next <= 1) port_log("voice: first buffer queued %u ms after asked\n", VMS(asked_tick));
-#endif
-                next = (next + 1) % NBUF;
-            }
-        } else {
-            LightEvent_WaitTimeout(&kick, 20000000);
-        }
-    }
-    ndspChnReset(CHN);
-#ifdef PORT_VOICE_LOG
-    port_log("voice: %s, %u ms of sound decoded in %u ms\n", ended ? "played" : "stopped", (unsigned)(dec_frames / 48),
-             (unsigned)(dec_ticks / (SYSCLOCK_ARM11 / 1000)));
-#endif
-    playing = 0;
-    duck(0);
+    v->open = 0;
+    LightLock_Lock(&lock);
+    if (!v->asked) v->playing = 0; /* (another asked meanwhile: busy still) */
+    LightLock_Unlock(&lock);
 }
 
-/* the line asked for: pack (-1: the SD card's) and its recording */
-static struct { int pack; u32 offset, size; char path[64]; } want;
-static int have_next;
-
-static void play_next(int pack, u32 offset, u32 size, const char *path) {
-    Stream s = {0};
+/* the recording asked for into the slot, its channel set up: 0 if it can't be played */
+static int slot_open(Slot *v, int i, int pack, u32 offset, u32 size, const char *path) {
+    if (!v->pcm && !(v->pcm = linearAlloc(NBUF * BUF_SAMPLES * 4))) return 0;
+    memset(&v->s, 0, sizeof v->s);
+    float rate = 48000.0f;
     if (pack < 0) {
         int err = 0;
-        s.op = op_open_file(path, &err);
-        if (!s.op) { port_log("voice: %s: not Opus (%d)\n", path, err); return; }
-        s.channels = 2;
-        play(&s, 48000.0f);
-        op_free(s.op);
-        return;
-    }
-#ifdef PORT_VOICE_LOG
-    u64 t0 = asked_tick;
-    port_log("voice: woke %u ms after asked\n", VMS(t0));
-#endif
-    u8 *buf = malloc(size);
-    if (!buf) return;
-    LightLock_Lock(&lock); /* (ctr_voice_section reads the same file) */
-    int ok = !fseek(packs[pack].f, (long)offset, SEEK_SET) && fread(buf, 1, size, packs[pack].f) == size;
-    LightLock_Unlock(&lock);
-#ifdef PORT_VOICE_LOG
-    port_log("voice: read %u bytes, %u ms after asked\n", (unsigned)size, VMS(t0));
-#endif
-    if (!ok) {
-        free(buf);
-        return;
-    }
-    Mem m = {buf, size, 0};
-    ov_callbacks cb = {mem_read, mem_seek, NULL, mem_tell};
-    if (ov_open_callbacks(&m, &s.vf, NULL, 0, cb) == 0) {
-        vorbis_info *vi = ov_info(&s.vf, -1);
-        s.channels = vi && vi->channels == 1 ? 1 : 2;
-#ifdef PORT_VOICE_LOG
-        port_log("voice: opened (%d ch, %ld Hz), %u ms after asked\n", s.channels, vi ? vi->rate : 0, VMS(t0));
-#endif
-        if (vi && vi->channels <= 2) play(&s, (float)vi->rate);
-        ov_clear(&s.vf);
+        v->s.op = op_open_file(path, &err);
+        if (!v->s.op) { port_log("voice: %s: not Opus (%d)\n", path, err); return 0; }
+        v->s.channels = 2;
     } else {
-        port_log("voice: recording at %u: not Vorbis\n", (unsigned)offset);
+#ifdef PORT_VOICE_LOG
+        port_log("voice %d: woke %u ms after asked\n", i, VMS(v->asked_tick));
+#endif
+        u8 *buf = malloc(size);
+        if (!buf) return 0;
+        LightLock_Lock(&lock); /* (ctr_voice_section reads the same file) */
+        int ok = !fseek(packs[pack].f, (long)offset, SEEK_SET) && fread(buf, 1, size, packs[pack].f) == size;
+        LightLock_Unlock(&lock);
+        if (!ok) { free(buf); return 0; }
+        v->m = (Mem){buf, size, 0};
+        ov_callbacks cb = {mem_read, mem_seek, NULL, mem_tell};
+        if (ov_open_callbacks(&v->m, &v->s.vf, NULL, 0, cb) != 0) {
+            port_log("voice: recording at %u: not Vorbis\n", (unsigned)offset);
+            free(buf);
+            return 0;
+        }
+        vorbis_info *vi = ov_info(&v->s.vf, -1);
+        if (!vi || vi->channels > 2) { ov_clear(&v->s.vf); free(buf); return 0; }
+        v->s.channels = vi->channels == 1 ? 1 : 2;
+        rate = (float)vi->rate;
+        v->buf = buf;
+#ifdef PORT_VOICE_LOG
+        port_log("voice %d: opened (%d ch, %ld Hz), %u ms after asked\n", i, v->s.channels, vi->rate, VMS(v->asked_tick));
+#endif
     }
-    free(buf);
+    const int c = CHN0 + i;
+    ndspChnReset(c);
+    ndspChnSetInterp(c, NDSP_INTERP_LINEAR);
+    ndspChnSetRate(c, rate);
+    ndspChnSetFormat(c, v->s.channels == 1 ? NDSP_FORMAT_MONO_PCM16 : NDSP_FORMAT_STEREO_PCM16);
+    float vol = (float)port_setting_get(SET_VOICES) * 0.01f; /* (the options' voice volume, as the line starts) */
+    float mix[12] = {vol, vol};
+    ndspChnSetMix(c, mix);
+    for (int k = 0; k < NBUF; k++) v->wbuf[k].status = NDSP_WBUF_DONE;
+    v->open = 1, v->ended = 0, v->next = 0, v->held = 0;
+#ifdef PORT_VOICE_LOG
+    v->timed = 0, v->dec_ticks = 0, v->dec_frames = 0;
+#endif
+    return 1;
+}
+
+/* the slot's next buffer decoded and queued if it is free (1: decoded something), or the slot closed once all of it
+ * has played */
+static int slot_step(Slot *v, int i) {
+    const int c = CHN0 + i;
+#ifdef PORT_VOICE_LOG
+    if (!v->timed && v->held == 2 && ndspChnGetSamplePos(c) > 0) { /* (queued first: before, the last line's place) */
+        v->timed = 1;
+        port_log("voice %d: sounding %u ms after asked, frame %ld\n", i, VMS(v->asked_tick), VSync(-1));
+    }
+#endif
+    ndspWaveBuf *b = &v->wbuf[v->next];
+    if (b->status != NDSP_WBUF_DONE && b->status != NDSP_WBUF_FREE) return 0;
+    if (v->ended) {
+        if (v->held == 1) v->held = 2, ndspChnWaveBufAdd(c, &v->wbuf[0]); /* (all of it in the first buffer) */
+        int busy = 0;
+        for (int k = 0; k < NBUF; k++) busy |= v->wbuf[k].status == NDSP_WBUF_QUEUED || v->wbuf[k].status == NDSP_WBUF_PLAYING;
+        if (!busy) slot_close(v, i);
+        return 0;
+    }
+    s16 *out = v->pcm + v->next * BUF_SAMPLES * 2;
+    int n = 0, want = v->next == 0 && !v->held ? FIRST_SAMPLES : v->held == 1 ? 2 * FIRST_SAMPLES : BUF_SAMPLES;
+#ifdef PORT_VOICE_LOG
+    u64 d0 = svcGetSystemTick();
+#endif
+    while (n < want) {
+        int r = stream_read(&v->s, out + n * v->s.channels, want - n);
+        if (r <= 0) { v->ended = 1; break; }
+        n += r;
+    }
+#ifdef PORT_VOICE_LOG
+    v->dec_ticks += svcGetSystemTick() - d0, v->dec_frames += (u32)n;
+#endif
+    if (!n) return 1;
+    b->data_vaddr = out;
+    b->nsamples = (u32)n;
+    svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)out, (u32)n * 2 * v->s.channels); /* (the kernel's: audio.c) */
+#ifdef PORT_VOICE_LOG
+    if (v->held == 2 && v->timed) {
+        int live = 0;
+        for (int k = 0; k < NBUF; k++) live |= v->wbuf[k].status == NDSP_WBUF_QUEUED || v->wbuf[k].status == NDSP_WBUF_PLAYING;
+        if (!live) port_log("voice %d: underrun (nothing queued), frame %ld\n", i, VSync(-1));
+    }
+#endif
+    if (v->held == 0 && !v->ended) { /* (the first: held until the second is decoded too) */
+        v->held = 1, v->next = (v->next + 1) % NBUF;
+        return 1;
+    }
+    if (v->held == 1) ndspChnWaveBufAdd(c, &v->wbuf[0]);
+    v->held = 2;
+    ndspChnWaveBufAdd(c, b);
+#ifdef PORT_VOICE_LOG
+    if (!v->timed && v->next <= 1) port_log("voice %d: first buffer queued %u ms after asked\n", i, VMS(v->asked_tick));
+#endif
+    v->next = (v->next + 1) % NBUF;
+    return 1;
 }
 
 #ifdef PORT_VOICE_LOG
@@ -341,37 +355,55 @@ static void stack_report(void) {
 }
 #endif
 
+/* each slot in turn: a recording asked for opened (the one it had stopped), one stopped, a buffer decoded */
 static void voice_main(void *unused) {
     (void)unused;
 #ifdef PORT_VOICE_LOG
     stack_paint();
 #endif
+    int ducked = 0;
     while (!quit) {
-        LightEvent_Wait(&kick);
-        if (quit) break;
-        LightLock_Lock(&lock);
-        int go = have_next, pack = want.pack;
-        u32 offset = want.offset, size = want.size;
-        char path[64];
-        memcpy(path, want.path, sizeof path);
-        have_next = 0;
-        stop_req = 0;
-        if (go) playing = 1; /* (busy from here: ctr_voice_busy) */
-        LightLock_Unlock(&lock);
-        if (go) play_next(pack, offset, size, path);
-        playing = 0;
+        int active = 0, work = 0;
+        for (int i = 0; i < SLOTS; i++) {
+            Slot *v = &slots[i];
+            LightLock_Lock(&lock);
+            int go = v->asked, stop = v->stop, pack = v->pack;
+            u32 offset = v->offset, size = v->size;
+            char path[64];
+            if (go) memcpy(path, v->path, sizeof path);
+            v->asked = 0, v->stop = 0;
+            LightLock_Unlock(&lock);
+            if ((go || stop) && v->open) slot_close(v, i);
+            if (go && !slot_open(v, i, pack, offset, size, path)) {
+                LightLock_Lock(&lock);
+                if (!v->asked) v->playing = 0;
+                LightLock_Unlock(&lock);
+            }
+            if (v->open) {
+                work |= slot_step(v, i);
+                active |= v->open;
+            }
+        }
+        if (active != ducked) {
+            duck(ducked = active);
 #ifdef PORT_VOICE_LOG
-        if (go) stack_report();
+            if (!active) stack_report(); /* (all of them over) */
 #endif
+        }
+        if (work) continue;
+        if (active) LightEvent_WaitTimeout(&kick, 10000000);
+        else LightEvent_Wait(&kick);
     }
+    for (int i = 0; i < SLOTS; i++)
+        if (slots[i].open) slot_close(&slots[i], i);
+    duck(0);
 }
 
-/* Play a recording (a handle from ctr_voice_find; one already playing gives way). */
-void ctr_voice_play(unsigned h) {
-    if (!h) return;
+/* Play a recording (a handle from ctr_voice_find) in a slot (a message window, or VOICE_WINDOWS: the battle cries'):
+ * the one the slot is playing gives way. */
+void ctr_voice_play_on(int slot, unsigned h) {
+    if (!h || slot < 0 || slot >= SLOTS) return;
     if (!thread) {
-        pcm = linearAlloc(NBUF * BUF_SAMPLES * 4);
-        if (!pcm) return;
         s32 prio = 0x30;
         svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
         /* New 3DS: core 2, a whole one. Old 3DS: core 0 just below the game, in its waits for the VBlank: core 1 is
@@ -387,25 +419,40 @@ void ctr_voice_play(unsigned h) {
         thread = threadCreate(voice_main, NULL, VOICE_STACK, tprio, core, false);
         if (!thread) return;
     }
+    Slot *v = &slots[slot];
     LightLock_Lock(&lock);
     if (h & 0x80000000u) {
-        want.pack = -1;
-        memcpy(want.path, sd_path, sizeof sd_path);
+        v->pack = -1;
+        memcpy(v->path, sd_path, sizeof sd_path);
     } else {
         const Entry *e = &packs[h >> 24].index[(h & 0xFFFFFF) - 1];
-        want.pack = (int)(h >> 24), want.offset = e->offset, want.size = e->size;
+        v->pack = (int)(h >> 24), v->offset = e->offset, v->size = e->size;
     }
-    have_next = 1;
+    v->asked = 1, v->stop = 0, v->playing = 1;
 #ifdef PORT_VOICE_LOG
-    asked_tick = svcGetSystemTick();
+    v->asked_tick = svcGetSystemTick();
 #endif
-    stop_req = playing; /* (a line already playing gives way) */
     LightLock_Unlock(&lock);
     LightEvent_Signal(&kick);
 }
 
-/* whether a recording is playing (or about to) */
-int ctr_voice_busy(void) { return thread && (playing || have_next); }
+/* whether the slot's recording is playing (or about to) */
+int ctr_voice_busy_on(int slot) { return thread && slot >= 0 && slot < SLOTS && slots[slot].playing; }
+
+/* The slot's line's window closed (or shows another without a recording). */
+void ctr_voice_stop_on(int slot) {
+    if (!thread || slot < 0 || slot >= SLOTS || !slots[slot].playing) return;
+    Slot *v = &slots[slot];
+    LightLock_Lock(&lock);
+    v->asked = 0, v->stop = 1;
+    LightLock_Unlock(&lock);
+    LightEvent_Signal(&kick);
+}
+
+/* the battle cries' slot (battle_voice.c) */
+void ctr_voice_play(unsigned h) { ctr_voice_play_on(VOICE_WINDOWS, h); }
+int ctr_voice_busy(void) { return ctr_voice_busy_on(VOICE_WINDOWS); }
+void ctr_voice_stop(void) { ctr_voice_stop_on(VOICE_WINDOWS); }
 
 /* A section of a pack (1, 2 ...: VOICE PACK's choice; 0 the pack in use), 1 the battle cries' rules or 2 the scripts,
  * read whole into a malloc'd buffer: NULL if it has none. */
@@ -431,17 +478,9 @@ unsigned ctr_voice_section_size(int pack, int which) {
     return packs[p].sect[which * 2 - 1];
 }
 
-/* The line's window closed (or another without a recording opened). */
-void ctr_voice_stop(void) {
-    if (!thread || !playing) return;
-    stop_req = 1;
-    LightEvent_Signal(&kick);
-}
-
 void ctr_voice_exit(void) {
     if (!thread) return;
     quit = 1;
-    stop_req = 1;
     LightEvent_Signal(&kick);
     threadJoin(thread, 1000000000ULL); /* (a second at most: closing must not hang) */
     threadFree(thread);
