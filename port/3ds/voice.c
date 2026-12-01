@@ -2,7 +2,7 @@
  *
  * FF9 has no voices; a voice pack adds them. port/game/voice_hook.c names each line the game shows (its text bank
  * and message number) and asks for it by its window; when the chosen pack has a recording of it, it plays on that
- * window's own NDSP channel, the music ducked under it, until the line ends or its window closes. Lines in two windows
+ * window's own NDSP channel (the music as it is: Memoria lowers nothing under a voice) until the line ends or its window closes. Lines in two windows
  * at once (two characters speaking together) both play; a new line in the same window replaces the last. One thread
  * decodes them all, a buffer each in turn. No pack, no cost. The packs:
  * - the PC release's voice mods, put in the program by the builder (builder/ff9builder/voice.py): romfs:/voice-<key>
@@ -30,12 +30,18 @@ const char *plat_data_dir(void);
 #define BUF_SAMPLES 4096 /* frames: 85 ms at 48 kHz */
 #define FIRST_SAMPLES 1024 /* the first buffer's: 21 ms, the second twice that, both decoded before either plays (a
                              * recording sounds sooner; one short buffer alone ran out before the next was decoded) */
-#define DUCK 0.45f       /* the music's volume under a voice */
 #define VOICE_STACK (32 * 1024)
 
 static Thread thread;
+static s32 prio_low, prio_high; /* the voice thread's own priorities (prio_high: while a line starts) */
+#ifdef PORT_VOICE_LOG
+static unsigned boosts;
+static u64 boosted;
+#endif
 static LightEvent kick;
-static LightLock lock;
+static LightLock lock;      /* the slots' asks (the game's side, never held long) */
+static LightLock file_lock; /* the packs' files (the voice thread's reads, ctr_voice_section): the game never waits on a read
+                             * to ask for a line */
 static volatile int quit;
 #ifdef PORT_VOICE_LOG
 long VSync(long);
@@ -58,6 +64,7 @@ static void scan(void) {
     scanned = 1;
     LightEvent_Init(&kick, RESET_ONESHOT);
     LightLock_Init(&lock);
+    LightLock_Init(&file_lock);
     const char *disc = plat_disc_pack(); /* "romfs:/discs.bin" or "full:/discs.bin": the packs are beside it */
     const char *slash = disc ? strrchr(disc, '/') : NULL;
     for (int i = 0; i < VOICE_PACKS; i++) {
@@ -207,11 +214,6 @@ typedef struct {
 } Slot;
 static Slot slots[SLOTS];
 
-static void duck(int on) {
-    float mix[12] = {on ? DUCK : 1.0f, on ? DUCK : 1.0f};
-    ndspChnSetMix(0, mix); /* (audio.c's channel: the SPU's mix) */
-}
-
 static void slot_close(Slot *v, int i) {
     ndspChnReset(CHN0 + i);
     if (v->s.op) op_free(v->s.op);
@@ -245,9 +247,9 @@ static int slot_open(Slot *v, int i, int pack, u32 offset, u32 size, const char 
 #endif
         u8 *buf = malloc(size);
         if (!buf) return 0;
-        LightLock_Lock(&lock); /* (ctr_voice_section reads the same file) */
+        LightLock_Lock(&file_lock); /* (ctr_voice_section reads the same file) */
         int ok = !fseek(packs[pack].f, (long)offset, SEEK_SET) && fread(buf, 1, size, packs[pack].f) == size;
-        LightLock_Unlock(&lock);
+        LightLock_Unlock(&file_lock);
         if (!ok) { free(buf); return 0; }
         v->m = (Mem){buf, size, 0};
         ov_callbacks cb = {mem_read, mem_seek, NULL, mem_tell};
@@ -355,15 +357,32 @@ static void stack_report(void) {
 }
 #endif
 
+/* the slot's line is starting: its first two buffers not yet queued */
+static int slot_starting(const Slot *v) { return v->held < 2 && !v->ended; }
+
+/* the voice thread's priority: prio_high while a line is starting, prio_low otherwise (set by
+ * the thread itself, and raised by ctr_voice_play_on as it asks, so the decoding starts at once) */
+static volatile s32 prio_now;
+static void set_prio(s32 p) {
+    if (p == prio_now) return;
+#ifdef PORT_VOICE_LOG
+    static u64 since;
+    if (p == prio_high) since = svcGetSystemTick(), boosts++;
+    else boosted += svcGetSystemTick() - since;
+#endif
+    prio_now = p;
+    svcSetThreadPriority(threadGetHandle(thread), p);
+}
+
 /* each slot in turn: a recording asked for opened (the one it had stopped), one stopped, a buffer decoded */
 static void voice_main(void *unused) {
     (void)unused;
 #ifdef PORT_VOICE_LOG
     stack_paint();
 #endif
-    int ducked = 0;
+    int was_active = 0;
     while (!quit) {
-        int active = 0, work = 0;
+        int active = 0, work = 0, short_of = 0;
         for (int i = 0; i < SLOTS; i++) {
             Slot *v = &slots[i];
             LightLock_Lock(&lock);
@@ -379,15 +398,26 @@ static void voice_main(void *unused) {
                 if (!v->asked) v->playing = 0;
                 LightLock_Unlock(&lock);
             }
+            /* Old 3DS: below the game on its core, so as never to slow it, and above it only while a line starts
+             * (its first two buffers): lines then sound 45-125 ms after asked, where the game keeps the core busy
+             * too (the cargo ship, field 502 after the cockpit: up to 1.5 s before). Above it for the whole of a line
+             * there, the voice was clean but the game ran up to 16% slow and the music crackled; below it, the voice
+             * broke up (Old 3DS, 2026-12-01): a recording a pack has as Vorbis costs more than that core has there. */
             if (v->open) {
+                if (slot_starting(v)) set_prio(prio_high), short_of = 1;
                 work |= slot_step(v, i);
                 active |= v->open;
             }
         }
-        if (active != ducked) {
-            duck(ducked = active);
+        for (int i = 0; i < SLOTS; i++) short_of |= slots[i].asked; /* (asked meanwhile: ctr_voice_play_on raised it) */
+        if (!short_of) set_prio(prio_low);
+        if (active != was_active) {
+            was_active = active;
 #ifdef PORT_VOICE_LOG
-            if (!active) stack_report(); /* (all of them over) */
+            if (!active) {
+                stack_report(); /* (all of them over) */
+                port_log("voice: above the game %u times, %u ms in all\n", boosts, (unsigned)(boosted / (SYSCLOCK_ARM11 / 1000)));
+            }
 #endif
         }
         if (work) continue;
@@ -396,7 +426,6 @@ static void voice_main(void *unused) {
     }
     for (int i = 0; i < SLOTS; i++)
         if (slots[i].open) slot_close(&slots[i], i);
-    duck(0);
 }
 
 /* Play a recording (a handle from ctr_voice_find) in a slot (a message window, or VOICE_WINDOWS: the battle cries'):
@@ -411,12 +440,18 @@ void ctr_voice_play_on(int slot, unsigned h) {
          * the hit, up to 2.2 s, and lines with gaps; on core 0, 100 ms, 137 at most, no gaps in battle) */
         int n3 = ctr_is_new3ds();
         int core = n3 ? 2 : 0, tprio = n3 ? prio - 1 : prio + 1;
+        prio_low = tprio, prio_high = n3 ? tprio : prio - 1;
 #ifdef PORT_VOICE_LOG
         const char *vc = getenv("FF9_VOICE_CORE"); /* (a test knob: 1 = core 1 above the game, as before) */
         if (vc && *vc == '1' && !n3) core = 1, tprio = prio - 1;
-        port_log("voice: thread on core %d, priority %d (the game's %d)\n", core, (int)tprio, (int)prio);
+        const char *vp = getenv("FF9_VOICE_PRIO"); /* (a test knob: the priority above the game) */
+        if (vp && *vp) prio_high = (s32)strtol(vp, NULL, 0);
+        const char *vl = getenv("FF9_VOICE_PRIO_LOW"); /* (and the one otherwise) */
+        if (vl && *vl) prio_low = (s32)strtol(vl, NULL, 0);
+        port_log("voice: thread on core %d, priority %d (%d when short; the game's %d)\n", core, (int)tprio, (int)prio_high, (int)prio);
 #endif
-        thread = threadCreate(voice_main, NULL, VOICE_STACK, tprio, core, false);
+        prio_now = prio_low;
+        thread = threadCreate(voice_main, NULL, VOICE_STACK, prio_low, core, false);
         if (!thread) return;
     }
     Slot *v = &slots[slot];
@@ -433,6 +468,7 @@ void ctr_voice_play_on(int slot, unsigned h) {
     v->asked_tick = svcGetSystemTick();
 #endif
     LightLock_Unlock(&lock);
+    set_prio(prio_high); /* (the line's start: decoded at once, above the game) */
     LightEvent_Signal(&kick);
 }
 
@@ -462,9 +498,9 @@ void *ctr_voice_section(int pack, int which, unsigned *size) {
     if (p < 0 || p >= VOICE_PACKS || !packs[p].f || which < 1 || which > 2 || !packs[p].sect[which * 2 - 1]) return NULL;
     u32 off = packs[p].sect[which * 2 - 2], n = packs[p].sect[which * 2 - 1];
     void *b = malloc(n);
-    LightLock_Lock(&lock); /* (the voice thread reads the same file) */
+    LightLock_Lock(&file_lock); /* (the voice thread reads the same file) */
     int ok = b && !fseek(packs[p].f, (long)off, SEEK_SET) && fread(b, 1, n, packs[p].f) == n;
-    LightLock_Unlock(&lock);
+    LightLock_Unlock(&file_lock);
     if (!ok) { free(b); return NULL; }
     *size = n;
     return b;
