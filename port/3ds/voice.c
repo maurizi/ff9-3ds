@@ -7,7 +7,8 @@
  * decodes them all, a buffer each in turn. No pack, no cost. The packs:
  * - the PC release's voice mods, put in the program by the builder (builder/ff9builder/voice.py): romfs:/voice-<key>
  *   .bin (or the RomFS of ff9-full.3dsx beside a test build: the disc pack's), an index of {bank << 16 | message,
- *   offset, size} and the recordings, Ogg Vorbis (Tremor decodes them). The options' VOICE PACK picks one;
+ *   offset, size} and the recordings, IMA ADPCM records the builder converted them to (version 3; a version 2 pack
+ *   has the mods' Ogg Vorbis, which Tremor decodes). The options' VOICE PACK picks one;
  * - a pack of one's own on the SD card, sdmc:/3ds/ff9/voice/<bank>/<message>.opus with a pack.txt beside them
  *   (docs/voice-packs.md), used when the program has none. */
 #include "port_settings.h"
@@ -81,7 +82,7 @@ static void scan(void) {
          * size}, 3 spare words */
         u32 head[4], more[8];
         char name[33] = {0}, ver[33] = {0};
-        if (fread(head, 4, 4, f) != 4 || memcmp(head, "FF9VOICE", 8) || head[2] != 2 || fread(name, 1, 32, f) != 32 ||
+        if (fread(head, 4, 4, f) != 4 || memcmp(head, "FF9VOICE", 8) || head[2] < 2 || head[2] > 3 || fread(name, 1, 32, f) != 32 ||
             fread(ver, 1, 32, f) != 32 || fread(more, 4, 8, f) != 8) {
             fclose(f);
             continue;
@@ -176,14 +177,69 @@ static int mem_seek(void *src, ogg_int64_t off, int whence) {
 }
 static long mem_tell(void *src) { return (long)((Mem *)src)->at; }
 
+/* A pack's record (builder/ff9builder/voice_codec.py): "FF9I", u32 rate, u32 frames, u16 channels (1), u16 block
+ * bytes, then IMA ADPCM blocks as a WAV file has them (s16 sample, u8 step index, u8 0, then 4-bit codes, low nibble
+ * first). Decoding it costs next to nothing, where the mods' Vorbis took the Old 3DS's game core a fifth of its time. */
+typedef struct {
+    const u8 *p, *code;
+    u32 size, at, left, block, codes; /* (codes: still to come in the block) */
+    int pred, idx, hi;
+} Ima;
+static const u16 ima_steps[89] = {7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60,
+    66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598,
+    658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026,
+    4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385,
+    24623, 27086, 29794, 32767};
+static const s8 ima_index[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
+
+/* 1 if data is a record (its rate into *rate), its blocks set up in m */
+static int ima_open(Ima *m, const u8 *data, u32 size, u32 *rate) {
+    if (size < 16 || memcmp(data, "FF9I", 4)) return 0;
+    u32 frames, block;
+    memcpy(rate, data + 4, 4), memcpy(&frames, data + 8, 4);
+    block = data[14] | data[15] << 8;
+    if (data[12] != 1 || block < 5 || !*rate) return 0;
+    *m = (Ima){data + 16, NULL, size - 16, 0, frames, block, 0, 0, 0, 0};
+    return 1;
+}
+static int ima_read(Ima *m, s16 *out, int max) {
+    int n = 0;
+    while (n < max && m->left) {
+        if (!m->codes) { /* (a block: its first sample as it is) */
+            if (m->at + 4 > m->size) { m->left = 0; break; }
+            const u8 *b = m->p + m->at;
+            const u32 len = m->size - m->at < m->block ? m->size - m->at : m->block;
+            m->pred = (s16)(b[0] | b[1] << 8), m->idx = b[2] > 88 ? 88 : b[2];
+            m->code = b + 4, m->codes = (len - 4) * 2, m->hi = 0, m->at += len;
+            out[n++] = (s16)m->pred, m->left--;
+            continue;
+        }
+        const int c = m->hi ? *m->code++ >> 4 : *m->code & 15, step = ima_steps[m->idx];
+        m->hi ^= 1, m->codes--;
+        int diff = step >> 3;
+        if (c & 4) diff += step;
+        if (c & 2) diff += step >> 1;
+        if (c & 1) diff += step >> 2;
+        m->pred += c & 8 ? -diff : diff;
+        m->pred = m->pred < -32768 ? -32768 : m->pred > 32767 ? 32767 : m->pred;
+        m->idx += ima_index[c & 7];
+        m->idx = m->idx < 0 ? 0 : m->idx > 88 ? 88 : m->idx;
+        out[n++] = (s16)m->pred, m->left--;
+    }
+    return n;
+}
+
 typedef struct {
     OggVorbis_File vf;
     OggOpusFile *op;
+    int ima; /* a record (Ima): no Vorbis */
+    Ima m;
     int channels;
 } Stream;
 
 /* frames of 16-bit PCM (the stream's channels) into out, up to max; 0 at the end */
 static int stream_read(Stream *s, s16 *out, int max) {
+    if (s->ima) return ima_read(&s->m, out, max);
     if (s->op) {
         int r = op_read_stereo(s->op, out, max * 2); /* (Opus: stereo whatever the file) */
         return r < 0 ? 0 : r;
@@ -217,7 +273,7 @@ static Slot slots[SLOTS];
 static void slot_close(Slot *v, int i) {
     ndspChnReset(CHN0 + i);
     if (v->s.op) op_free(v->s.op);
-    else ov_clear(&v->s.vf);
+    else if (!v->s.ima) ov_clear(&v->s.vf);
     free(v->buf);
     v->buf = NULL;
     memset(&v->s, 0, sizeof v->s);
@@ -251,6 +307,11 @@ static int slot_open(Slot *v, int i, int pack, u32 offset, u32 size, const char 
         int ok = !fseek(packs[pack].f, (long)offset, SEEK_SET) && fread(buf, 1, size, packs[pack].f) == size;
         LightLock_Unlock(&file_lock);
         if (!ok) { free(buf); return 0; }
+        u32 r;
+        if (ima_open(&v->s.m, buf, size, &r)) { /* (a pack the builder converted: version 3) */
+            v->s.ima = 1, v->s.channels = 1, rate = (float)r, v->buf = buf;
+            goto ready;
+        }
         v->m = (Mem){buf, size, 0};
         ov_callbacks cb = {mem_read, mem_seek, NULL, mem_tell};
         if (ov_open_callbacks(&v->m, &v->s.vf, NULL, 0, cb) != 0) {
@@ -267,6 +328,7 @@ static int slot_open(Slot *v, int i, int pack, u32 offset, u32 size, const char 
         port_log("voice %d: opened (%d ch, %ld Hz), %u ms after asked\n", i, v->s.channels, vi->rate, VMS(v->asked_tick));
 #endif
     }
+ready:
     const int c = CHN0 + i;
     ndspChnReset(c);
     ndspChnSetInterp(c, NDSP_INTERP_LINEAR);

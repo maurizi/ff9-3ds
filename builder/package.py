@@ -98,7 +98,10 @@ def main():
            "--collect-submodules", "splat", "--collect-data", "splat",
            "--collect-submodules", "spimdisasm", "--collect-data", "spimdisasm",
            "--collect-submodules", "rabbitizer", "--collect-all", "intervaltree",
-           "--collect-submodules", "py7zr", "--hidden-import", "ff9builder.voice"]
+           "--collect-submodules", "py7zr", "--hidden-import", "ff9builder.voice",
+           # (the recordings' conversion: soundfile and the libsndfile it carries, ff9builder/voice_codec.py)
+           "--hidden-import", "ff9builder.voice_codec", "--hidden-import", "soundfile",
+           "--collect-all", "_soundfile_data"]
     # splat imports its N64 segment types too, and they load pygfxd's native library through ctypes, which sits
     # beside pygfxd.py where PyInstaller doesn't look
     import pygfxd

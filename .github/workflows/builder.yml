@@ -100,9 +100,10 @@ jobs:
         with:
           name: payload
           path: payload
-      - name: Assemble the site (with the voice packs' latest releases, build_site.py --voices)
+      - name: Assemble the site (with the voice packs' latest releases, build_site.py --voices, their recordings converted)
         run: |
-          pip install "$(grep '^py7zr==' builder/requirements.txt)"
+          pip install "$(grep '^py7zr==' builder/requirements.txt)" "$(grep '^soundfile==' builder/requirements.txt)" \
+            "$(grep '^numpy==' builder/requirements.txt)"
           python builder/web/build_site.py --payload payload --rabbitizer build/web-wheels/rabbitizer-*.whl --out build/web-site --voices
       - name: Smoke test
         run: node builder/web/test/smoke.mjs build/web-site

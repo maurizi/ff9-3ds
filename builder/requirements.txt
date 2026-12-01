@@ -6,3 +6,7 @@ splat64[mips]==0.50.1
 spimdisasm==1.42.4
 rabbitizer==1.16.2
 py7zr==1.1.4
+# the voice packs' recordings converted to IMA ADPCM (ff9builder/voice_codec.py): libsndfile (in the wheel) decodes
+# their Vorbis and encodes the ADPCM
+soundfile==0.12.1
+numpy==2.5.5

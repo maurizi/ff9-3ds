@@ -29,6 +29,15 @@ def self_test():
     import tkinter  # noqa: F401
     import py7zr  # noqa: F401  (the voice packs' archives: LZMA2 and BCJ)
     import bcj  # noqa: F401
+    # (the recordings' conversion: libsndfile, Vorbis in and IMA ADPCM out, on a tone made here)
+    import io
+    import numpy as np
+    import soundfile as sf
+    from . import voice_codec
+    b = io.BytesIO()
+    sf.write(b, (8000 * np.sin(np.arange(4800) * 0.05)).astype('int16'), 48000, format='OGG', subtype='VORBIS')
+    if len(voice_codec.decode(voice_codec.encode(b.getvalue()))) != 4800:
+        sys.exit('self-test: the recordings\' conversion')
     print('self-test: ok')
 
 

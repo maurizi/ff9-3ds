@@ -10,12 +10,13 @@ of the PS1 messages of the same numbers (r 0.55-0.91, against 0 for any renumber
 numbers. A recording with a suffix (an object's, a page's, an answer's: _ID12, _P0, _2) keeps it, lower case, for
 voice_hook.c to look up as Memoria does; the others under Voices/US are the battle cries, which the rules
 (BattleVoiceEffects.txt: voice_rules.py) name. The mod's own scenes are voice_scripts.py's. The recordings are Ogg
-Vorbis (most inside Square's AKB2 header, which is dropped), copied as they are (docs/voice-packs.md).
+Vorbis (most inside Square's AKB2 header, which is dropped), converted to IMA ADPCM for the program (voice_codec.py:
+decoding Vorbis cost the Old 3DS more than it has in its heaviest scenes) (docs/voice-packs.md).
 
-voice-<pack>.bin: "FF9VOICE", u32 2, u32 count, char name[32], char version[32], u32 convention (Pack), u32 rules
+voice-<pack>.bin: "FF9VOICE", u32 3, u32 count, char name[32], char version[32], u32 convention (Pack), u32 rules
 offset, size, u32 scripts offset, size, 3 spare words; then count entries {u32 key (bank << 16 | message), u32
 offset, u32 size, char suffix[20] (the variant's: "_id17", "_p0", "_2", lower case)} sorted by key and suffix, then
-the recordings. The bank is the area in a field,
+the recordings (voice_codec.py's records; version 2 had the Ogg Vorbis streams). The bank is the area in a field,
 10000 + the battle in a battle (port/game/voice_hook.c)."""
 import email.utils
 import os
@@ -154,6 +155,24 @@ def ogg_of(data):
     return data[at:]
 
 
+def record_of(data):
+    """a recording as the program plays it (voice_codec.py), from a mod's file or a web copy's converted one; None if it
+    is neither Ogg Vorbis nor such a record"""
+    from . import voice_codec
+    if voice_codec.is_record(data):
+        return data
+    ogg = ogg_of(data)
+    if ogg is None:
+        return None
+    if not voice_codec.available():
+        raise VoiceError('this builder can\'t convert recordings (it has no soundfile): use a copy of the pack whose '
+                         'recordings are converted already (the web builder\'s)')
+    try:
+        return voice_codec.encode(ogg)
+    except voice_codec.CodecError:
+        return None
+
+
 _RECORDING = re.compile(r'(?:^|/)Sounds/Voices/US/(.+)(\.akb\.bytes|\.ogg)$', re.I)
 CRY_BANK = 0xFFFF  # (the battle cries' bank: message = their number in the sorted list of their names)
 
@@ -209,15 +228,20 @@ def archive_version(path):
 def prepare_web(archive, out_path, work, log=print, version=''):
     """the web builder's copy of a pack (builder/web/build_site.py): a .zip, stored (the recordings are compressed
     already), of the files select() takes, under their own names: what convert() reads, as a browser can open it
-    (Pyodide has no 7z decoder for these archives' BCJ filter)"""
+    (Pyodide has no 7z decoder for these archives' BCJ filter). The recordings are converted here (voice_codec.py
+    records, where they were Ogg Vorbis), so a browser decodes none"""
     import zipfile
     voices, cries, rules_file, script_files = select(archive_names(archive))
-    wanted = set(voices.values()) | set(cries.values()) | set(script_files) | ({rules_file} if rules_file else set())
+    recordings = set(voices.values()) | set(cries.values())
+    wanted = recordings | set(script_files) | ({rules_file} if rules_file else set())
     read, close = open_files(archive, work, wanted)
     with zipfile.ZipFile(out_path, 'w', zipfile.ZIP_STORED) as z:
         z.comment = version.encode()
         for name in sorted(wanted):
-            z.writestr(name, read(name))
+            data = read(name)
+            if name in recordings:
+                data = record_of(data) or data  # (one that isn't a recording stays as it is: convert() leaves it out)
+            z.writestr(name, data)
     close()
     log(f'{os.path.basename(out_path)}: {len(wanted)} files, {os.path.getsize(out_path) >> 20} MB.')
 
@@ -244,30 +268,39 @@ def convert(archive, out_path, release_version, work, log=print, progress=None, 
                              ({rules_file} if rules_file else set()))
     cry_names = sorted(cries)
     files = sorted(voices.items()) + [((False, CRY_BANK, i, ''), cries[c]) for i, c in enumerate(cry_names)]
+    from . import voice_codec
+    # (the records into a file beside the archive's, in the order written: (offset, size) each)
     kept, bad = {}, 0
-    for i, ((battle, bank, n, suffix), name) in enumerate(files):
-        if progress:
-            progress(i, len(files))
-        data = read(name)
-        ogg = ogg_of(data)
-        if not battle and bank != CRY_BANK:
-            n = renumber(bank, n)
-            if n is None:
+    os.makedirs(work, exist_ok=True)
+    records_path = os.path.join(work, 'records.bin')
+    with open(records_path, 'wb') as rf:
+        for i, ((battle, bank, n, suffix), name) in enumerate(files):
+            if progress:
+                progress(i, len(files))
+            if not battle and bank != CRY_BANK:
+                n = renumber(bank, n)
+                if n is None:
+                    continue
+            bank = 10000 + bank if battle else bank
+            rec = record_of(read(name)) if bank <= 0xFFFF and n <= 0xFFFF else None
+            if rec is None:
+                bad += 1
                 continue
-        bank = 10000 + bank if battle else bank
-        if ogg is None or bank > 0xFFFF or n > 0xFFFF:
-            bad += 1
-            continue
-        kept[(bank << 16 | n, suffix.encode())] = (name, len(data) - len(ogg), len(ogg))
+            kept[(bank << 16 | n, suffix.encode())] = (rf.tell(), len(rec))
+            rf.write(rec)
     rules = b''
     if rules_file:
         rules = voice_rules.compile_rules(read(rules_file).decode('utf-8-sig', 'replace'), {c: i for i, c in enumerate(cry_names)
                                                        if (CRY_BANK << 16 | i, b'') in kept}, log)
+    records = open(records_path, 'rb')
+
+    def record(at, size):
+        records.seek(at)
+        return records.read(size)
+
     def duration(area, n):  # (seconds of the recording of line n of a field area: voice_scripts' silent lines)
         got = kept.get((area << 16 | n, b''))
-        if not got:
-            return None
-        return ogg_seconds(read(got[0])[got[1]:])
+        return voice_codec.seconds(record(*got)) if got else None
     if renumber.bad:
         log(f'{pack.name}: areas {", ".join(map(str, sorted(renumber.bad)))} left unvoiced (their lines numbered unlike '
             f'Memoria\'s table for this language).')
@@ -276,19 +309,21 @@ def convert(archive, out_path, release_version, work, log=print, progress=None, 
     head = 8 + 4 + 4 + 32 + 32 + 4 * 8
     table = head + (12 + SUFFIX) * len(entries)
     with open(out_path, 'wb') as f:
-        f.write(b'FF9VOICE' + struct.pack('<II', 2, len(entries)))
+        f.write(b'FF9VOICE' + struct.pack('<II', 3, len(entries)))
         f.write(pack.name.encode()[:31].ljust(32, b'\0') + release_version.encode()[:31].ljust(32, b'\0'))
-        at = table + sum(size for _, (_, _, size) in entries)
+        at = table + sum(size for _, (_, size) in entries)
         f.write(struct.pack('<8I', pack.convention, at if rules else 0, len(rules),
                             at + len(rules) if scripts else 0, len(scripts), 0, 0, 0))
         at = table
-        for (key, suffix), (_, _, size) in entries:
+        for (key, suffix), (_, size) in entries:
             f.write(struct.pack('<III', key, at, size) + suffix.ljust(SUFFIX, b'\0'))
             at += size
-        for _, (name, start, _) in entries:
-            f.write(read(name)[start:])
+        for _, (at, size) in entries:
+            f.write(record(at, size))
         f.write(rules)
         f.write(scripts)
+    records.close()
+    os.remove(records_path)
     close()
     log(f'{pack.name}: {len(entries)} recordings' + (f' ({bad} files not Ogg Vorbis, left out)' if bad else '') + '.')
     return len(entries)

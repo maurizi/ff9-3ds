@@ -20,7 +20,8 @@ them).
 
 The web builder carries its own copies: publishing the page (`builder/web/build_site.py --voices`, CI) fetches each
 pack's latest release as above and keeps the files the builder uses in a stored zip (`voice.prepare_web`: Pyodide
-has no decoder for these 7z archives' BCJ filter; the release's version in its comment), cut into parts of 95 MB at
+has no decoder for these 7z archives' BCJ filter; the release's version in its comment), the recordings in it
+converted already (see The pack file: a browser decodes none), cut into parts of 95 MB at
 most (GitHub Pages serves single files up to 100 MB) and listed in `voices.json` (name, makers' page, version, size,
 parts). The page offers what it lists; the worker fetches a chosen pack's parts from the site itself (the makers'
 sites don't let a page fetch from them) into one file of its storage, and the build reads it there (`convert` reads
@@ -109,11 +110,21 @@ Speaker names (`_<name>`) aren't used by either mod and aren't tried.
 
 ### The pack file
 The builder writes each pack into the program as `voice-<pack>.bin` (`builder/ff9builder/voice.py`): `"FF9VOICE"`,
-u32 2, u32 count, the pack's name and version (32 bytes each), u32 convention (1: Memoria's 2023 names, 2: its
+u32 3, u32 count, the pack's name and version (32 bytes each), u32 convention (1: Memoria's 2023 names, 2: its
 current ones), the rules' and the scenes' offset and size, 3 spare words; then count entries `{u32 bank << 16 |
 message, u32 offset, u32 size, char suffix[20]}` sorted by key and suffix (bank 0xFFFF: the battle cries, by their
-names' sorted order), the Ogg Vorbis streams as they were, the rules, the scenes. `port/3ds/voice.c` decodes the
-recordings with Tremor (devkitPro's `libvorbisidec`).
+names' sorted order), the recordings, the rules, the scenes.
+
+The recordings are converted to IMA ADPCM (`builder/ff9builder/voice_codec.py`): "FF9I", u32 rate, u32 frames, u16
+channels (1), u16 block bytes, then the blocks as a WAV file's IMA ADPCM data has them, mono at the recording's own
+rate. The mods' recordings are Ogg Vorbis at about 240 kbps, and decoding them took the Old 3DS's game core a fifth of
+its time or more: in the heaviest scenes it doesn't have that (the cargo ship after the cockpit, field 502, on the
+console 2026-12-01: the voices broke up with the decoder below the game; above it, the game ran up to 16% slow and the
+music crackled). ADPCM costs it next to nothing (no gaps there, the game and music as with voices off), and the pack
+is a fifth smaller (KupoMail 495 MB as Vorbis, 393 MB converted). libsndfile (the `soundfile` package, which the
+desktop builder bundles) decodes the Vorbis and encodes the ADPCM, about 200 times faster than real time: KupoMail's
+conversion takes about a minute and a quarter. The web builder's copies are converted when its site is built.
+`port/3ds/voice.c` still plays a version 2 pack (Vorbis, decoded with devkitPro's Tremor `libvorbisidec`).
 
 ### The mods' own scenes (OPTIONS > VOICES > MOD SCENES)
 A mod also changes some scenes: it rewrites lines, adds a few, and edits field scripts to show them and to wait for
@@ -193,5 +204,6 @@ a field directly.
 ## How it works
 `port/game/voice_hook.c` wraps `msg_open` (`config/renames.txt`), which every dialogue window opens through, and
 watches the voiced window each frame to stop the recording when it closes or shows another line.
-`port/3ds/voice.c` reads the recording whole and decodes it (Tremor, or libopusfile for the SD card's) on a thread on
-the second core (beside the SPU), four 85 ms buffers ahead of the DSP.
+`port/3ds/voice.c` reads the recording whole and decodes it (IMA ADPCM; Tremor for a version 2 pack, libopusfile for
+the SD card's) on one thread for all the windows' lines (each window's on its own channel), six 85 ms buffers ahead of
+the DSP: on a New 3DS on core 2, on an Old 3DS on core 0 below the game, above it while a line's first buffers decode.
