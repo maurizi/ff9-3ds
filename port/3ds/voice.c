@@ -264,7 +264,7 @@ typedef struct {
     ndspWaveBuf wbuf[NBUF];
 #ifdef PORT_VOICE_LOG
     u64 asked_tick, dec_ticks;
-    u32 dec_frames;
+    u32 dec_frames, rate_hz;
     int timed;
 #endif
 } Slot;
@@ -278,8 +278,8 @@ static void slot_close(Slot *v, int i) {
     v->buf = NULL;
     memset(&v->s, 0, sizeof v->s);
 #ifdef PORT_VOICE_LOG
-    port_log("voice %d: %s, %u ms of sound decoded in %u ms\n", i, v->ended ? "played" : "stopped",
-             (unsigned)(v->dec_frames / 48), (unsigned)(v->dec_ticks / (SYSCLOCK_ARM11 / 1000)));
+    port_log("voice %d: %s, %u ms of sound decoded in %u ms, frame %ld\n", i, v->ended ? "played" : "stopped",
+             (unsigned)(v->dec_frames * 1000ull / (v->rate_hz ? v->rate_hz : 48000)), (unsigned)(v->dec_ticks / (SYSCLOCK_ARM11 / 1000)), VSync(-1));
 #endif
     v->open = 0;
     LightLock_Lock(&lock);
@@ -310,6 +310,9 @@ static int slot_open(Slot *v, int i, int pack, u32 offset, u32 size, const char 
         u32 r;
         if (ima_open(&v->s.m, buf, size, &r)) { /* (a pack the builder converted: version 3) */
             v->s.ima = 1, v->s.channels = 1, rate = (float)r, v->buf = buf;
+#ifdef PORT_VOICE_LOG
+            port_log("voice %d: record of %u ms at %u Hz\n", i, (unsigned)(v->s.m.left * 1000ull / r), (unsigned)r);
+#endif
             goto ready;
         }
         v->m = (Mem){buf, size, 0};
@@ -340,7 +343,7 @@ ready:
     for (int k = 0; k < NBUF; k++) v->wbuf[k].status = NDSP_WBUF_DONE;
     v->open = 1, v->ended = 0, v->next = 0, v->held = 0;
 #ifdef PORT_VOICE_LOG
-    v->timed = 0, v->dec_ticks = 0, v->dec_frames = 0;
+    v->timed = 0, v->dec_ticks = 0, v->dec_frames = 0, v->rate_hz = (u32)rate;
 #endif
     return 1;
 }

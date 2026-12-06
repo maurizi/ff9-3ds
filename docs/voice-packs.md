@@ -187,8 +187,13 @@ sdmc:/3ds/ff9/voice/<bank>/<message>.opus (one file per voiced line)
 A file is Ogg Opus, mono or stereo, at any bitrate (32-48 kbit/s mono suits speech).
 
 ## Playing
-Lines with no recording play nothing (and stop the line before them). A recording plays on its own DSP channel, the
-music lowered under it, until it ends or its window closes (the player's confirm, the script, a scene change).
+Lines with no recording play nothing. A recording plays on its own DSP channel to its end, as in Memoria (its
+Dialog.cs and VoicePlayer.cs, with the mods' `StopVoiceWhenDialogDismissed = 1`), unless the player dismisses its window
+(Cross, or the menu's close-all) or the window asked a question. A window the script closes (`msg_close`, the close-all
+opcode) or gives another line leaves its voice playing, the window's next line on another channel; a pause in the text
+before it closes the window or turns its page (`TEXT_WAIT_CLOSE` / `TEXT_WAIT_PAGE`) lasts until the voice has ended.
+Stopping at every close cut lines short in the cutscenes that close their windows on a timer (the cargo ship's cockpit,
+2026-12-06).
 
 ## Finding a line's id
 
@@ -203,7 +208,8 @@ a field directly.
 
 ## How it works
 `port/game/voice_hook.c` wraps `msg_open` (`config/renames.txt`), which every dialogue window opens through, and
-watches the voiced window each frame to stop the recording when it closes or shows another line.
+`msg_close` / `msg_resetWindows` (the script's closes), and watches the voiced window each frame for its close, its
+timed pauses, its pages and its answers.
 `port/3ds/voice.c` reads the recording whole and decodes it (IMA ADPCM; Tremor for a version 2 pack, libopusfile for
 the SD card's) on one thread for all the windows' lines (each window's on its own channel), six 85 ms buffers ahead of
 the DSP: on a New 3DS on core 2, on an Old 3DS on core 0 below the game, above it while a line's first buffers decode.

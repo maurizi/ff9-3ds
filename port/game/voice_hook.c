@@ -3,16 +3,24 @@
  * battle text) opens through it. A line is named by its text bank and its number in it (MsgWindow.msgId): the bank
  * is the field's area in a field (GameData.fieldAreaId: a field's text is its area's, fld_findAreaItem; the areas are
  * the PC release's text zones, which its voice mods name their recordings by), 10000 + the battle's id in a battle,
- * 20000 on the world map, 30000 + the mode otherwise. Its window closes by several paths (the player's confirm, the script, a
- * close-all); the port watches the window each frame instead (port_voice_poll) and stops the voice when it shuts or
- * shows another line. Without a pack (and on the PC) nothing happens. Each line also goes to the dialogue log
- * (log_line). */
+ * 20000 on the world map, 30000 + the mode otherwise. The port watches the window each frame (port_voice_poll); how
+ * its voice ends when it shuts is Memoria's (Dialog.cs, VoicePlayer.cs, with the mods' StopVoiceWhenDialogDismissed = 1):
+ * - the player dismissing it (Cross at its end; a close-all for the menu): the voice stops;
+ * - the script closing it (msg_close, msg_resetWindows: wrapped, config/renames.txt) or opening another line in it:
+ *   the voice plays on to its end (Memoria's IsClosedByScript), unless the window asked a question;
+ * - its text closing it or turning its page after a pause (TEXT_WAIT_CLOSE / TEXT_WAIT_PAGE): the pause lasts until the
+ *   voice has ended (Memoria's AutoHide waits for HasDialogVoice).
+ * Stopping at every close cut lines short in the cutscenes that close their windows on a timer (the cargo ship's
+ * cockpit, the user's report 2026-12-06). Without a pack (and on the PC) nothing happens. Each line also goes to the
+ * dialogue log (log_line). */
 #define M2CTX
 #include "ff9.h"
 #include "port_textcode.h"
 #include "port_settings.h"
 
 void msg_open_game(s32 msg, s32 id, WinLayout *l, s32 flags);
+void msg_close_game(s32 i);
+void msg_resetWindows_game(void);
 /* (the 3DS's voice.c; the PC build has no packs) */
 __attribute__((weak)) unsigned ctr_voice_find(unsigned bank, unsigned message, const char *suffix) {
     (void)bank, (void)message, (void)suffix;
@@ -84,8 +92,9 @@ static unsigned text_bank(void) {
  * - the Festival of the Hunt's scores (area 276, story 3171-3179, messages 540-547: one per contestant):
  *   "_taken_<n>" when the contestant takes the lead, "_held_<n>" when the same one scores again, n counting each.
  * The pack's names are lower case (voice.py).
- * Each window has its own (vws[window]) and its voice its own channel: two windows up at once, two characters speaking
- * together (Zidane and Dagger boarding the cargo ship at Dali, the user's report), both are heard, as in Memoria. */
+ * Each window has its own (vws[window]) and its voice its own channel (slot): two windows up at once, two characters
+ * speaking together (Zidane and Dagger boarding the cargo ship at Dali, the user's report), both are heard, as in
+ * Memoria. A voice the script's close left playing keeps its channel to its end: the window's next line takes another. */
 #define VARIANTS 4
 typedef struct {
     int id, msg, bank, uid, multi, page, conv;
@@ -93,7 +102,9 @@ typedef struct {
     int auto_wait;              /* the line's recording ended before its text was out (auto advance waits for it) */
     char names[VARIANTS][24];   /* the names tried for the line, in order (the answers' are these + "_<n>") */
     int n;
+    int slot, choice; /* the voice's channel (ctr_voice_*_on); whether the window asked a question */
 } VoicedWindow;
+static unsigned char script_closed[VOICE_WINDOWS]; /* the window's close was the script's (msg_close, msg_resetWindows) */
 static VoicedWindow vws[VOICE_WINDOWS] = {[0 ... VOICE_WINDOWS - 1] = {.id = -1}};
 static int hunt_last = -1;
 static unsigned char hunt_taken[8], hunt_held[8];
@@ -160,17 +171,58 @@ static void voice_page(VoicedWindow *vw) {
 #ifdef PORT_VOICE_LOG
             port_log("voice: va_%d%s\n", vw->msg, vw->names[i]);
 #endif
-            ctr_voice_play_on(vw->id, h);
+            ctr_voice_play_on(vw->slot, h);
             vw->main_on = 1;
             return;
         }
     }
-    ctr_voice_stop_on(vw->id);
+    ctr_voice_stop_on(vw->slot);
+}
+
+/* the line's voice let go of when its window shuts: stopped (the player dismissed it, or it asked a question: Memoria's
+ * FieldZoneDialogClosed and Hide), or left to play to its end (the script's close; the Festival of the Hunt's, all) */
+static void window_shut(VoicedWindow *vw, int by_script, const char *how) {
+    int stop = (!by_script || vw->choice) && g_evtGlobalVars.h[0] != 3175;
+#ifdef PORT_VOICE_LOG
+    if (ctr_voice_busy_on(vw->slot))
+        port_log("voice %d: line %d's window %s at frame %ld: %s\n", vw->id, vw->msg, how, VSync(-1),
+                 stop ? "voice stopped" : "voice plays on");
+#endif
+    (void)how;
+    if (stop) ctr_voice_stop_on(vw->slot);
+    vw->id = -1;
+}
+
+/* a channel for a window's line: its own, unless a voice its last line's close left playing is still on it */
+static int free_slot(int id) {
+    for (int k = -1; k < VOICE_WINDOWS; k++) {
+        int s = k < 0 ? id : k, owned = 0;
+        for (int j = 0; j < VOICE_WINDOWS; j++) owned |= vws[j].id >= 0 && vws[j].slot == s;
+        if (!owned && !ctr_voice_busy_on(s)) return s;
+    }
+    for (int s = 0; s < VOICE_WINDOWS; s++) { /* (all busy: one no window holds, its voice cut) */
+        int owned = 0;
+        for (int j = 0; j < VOICE_WINDOWS; j++) owned |= vws[j].id >= 0 && vws[j].slot == s;
+        if (!owned) return s;
+    }
+    return id;
+}
+
+void msg_close(s32 i) {
+    if (i >= 0 && i < VOICE_WINDOWS) script_closed[i] = 1;
+    msg_close_game(i);
+}
+void msg_resetWindows(void) {
+    __builtin_memset(script_closed, 1, sizeof script_closed);
+    msg_resetWindows_game();
 }
 
 void msg_open(s32 msg, s32 id, WinLayout *l, s32 flags) {
+    if (id >= 0 && id < VOICE_WINDOWS && vws[id].id >= 0) /* (another line into a window still showing one: the script's) */
+        window_shut(&vws[id], script_closed[id] || g_msgWindows[id].open, "given another line");
     msg_open_game(msg, id, l, flags);
     if (id < 0 || id >= 10 || !g_msgWindows[id].open || g_msgWindows[id].msgId != msg) return; /* (not shown) */
+    script_closed[id] = 0;
     unsigned bank = text_bank();
     VoicedWindow *vw = &vws[id];
 #ifdef PORT_VOICE_LOG
@@ -180,15 +232,17 @@ void msg_open(s32 msg, s32 id, WinLayout *l, s32 flags) {
     vw->conv = ctr_voice_convention();
     int port_voice_scenes_shown(void);
     int shown = port_voice_scenes_shown(); /* (the field's scenes a pack's: another pack's lines don't fit them) */
-    if (!vw->conv || (shown && shown != port_setting_get(SET_VOICEPACK))) { ctr_voice_stop_on(id); vw->id = -1; return; }
+    if (!vw->conv || (shown && shown != port_setting_get(SET_VOICEPACK))) { vw->id = -1; return; }
     if (bank != 276) hunt_last = -1, __builtin_memset(hunt_taken, 0, 8), __builtin_memset(hunt_held, 0, 8);
-    vw->id = id, vw->msg = msg, vw->bank = (int)bank, vw->uid = speaker(id), vw->page = 0;
+    vw->slot = free_slot(id);
+    vw->id = id, vw->msg = msg, vw->bank = (int)bank, vw->uid = speaker(id), vw->page = 0, vw->choice = 0;
     vw->multi = page_breaks(msg, -1) > 0;
     voice_page(vw);
 }
 
-/* each frame: the voiced line's window closed, or shows another line → its voice stops; a new page → its recording;
- * the cursor on a question's answer → the answer's */
+/* each frame: the voiced line's window shut → its voice let go of (window_shut); a pause before its text closes it or
+ * turns its page → held while the voice plays; a new page → its recording; the cursor on a question's answer → the
+ * answer's */
 static void window_poll(VoicedWindow *vw);
 void port_voice_poll(void) {
     void port_battle_voice_poll(void);
@@ -199,11 +253,16 @@ void port_voice_poll(void) {
 static void window_poll(VoicedWindow *vw) {
     MsgWindow *w = &g_msgWindows[vw->id];
     if (!w->open || w->msgId != vw->msg) {
-        ctr_voice_stop_on(vw->id);
-        vw->id = -1;
+        window_shut(vw, script_closed[vw->id] || w->open, script_closed[vw->id] ? "closed by the script" : "closed");
         return;
     }
-    if (vw->main_on && !ctr_voice_busy_on(vw->id)) { /* (played to its end: auto advance, as Memoria's AutoDismiss) */
+    vw->choice |= (w->flags & MSGW_CHOICE) != 0;
+    if (w->waitFrames && w->waitFrames != MSGW_WAIT_INPUT && ctr_voice_busy_on(vw->slot)) {
+        const u8 *t = msg_drawText_msg(vw->msg); /* (in a pause, textPos is on its code) */
+        if (t && t[w->textPos] == TEXT_ESC && (t[w->textPos + 1] == TEXT_WAIT_CLOSE || t[w->textPos + 1] == TEXT_WAIT_PAGE))
+            w->waitFrames = 2; /* (msg_drawText takes one off: never 0 while the voice plays) */
+    }
+    if (vw->main_on && !ctr_voice_busy_on(vw->slot)) { /* (played to its end: auto advance, as Memoria's AutoDismiss) */
         vw->main_on = 0;
         if (port_setting_get(SET_VOICEAUTO) && w->waitFrames == MSGW_WAIT_INPUT && !(w->flags & (MSGW_CHOICE | MSGW_NO_INPUT)))
             w->waitFrames = 1; /* (what Cross does: msg_input) */
@@ -215,6 +274,10 @@ static void window_poll(VoicedWindow *vw) {
     if (vw->multi) {
         int page = page_breaks(vw->msg, w->pageStart);
         if (page != vw->page) {
+#ifdef PORT_VOICE_LOG
+            if (ctr_voice_busy_on(vw->slot))
+                port_log("voice %d: line %d page %d cut by page %d at frame %ld\n", vw->id, vw->msg, vw->page, page, VSync(-1));
+#endif
             vw->page = page;
             voice_page(vw);
             return;
@@ -234,7 +297,7 @@ static void window_poll(VoicedWindow *vw) {
             port_log("voice: va_%d%s\n", vw->msg, name);
 #endif
             vw->main_on = 0;
-            ctr_voice_play_on(vw->id, h); /* (an answer's recording playing gives way) */
+            ctr_voice_play_on(vw->slot, h); /* (an answer's recording playing gives way) */
             return;
         }
     }
