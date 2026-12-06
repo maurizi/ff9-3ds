@@ -192,6 +192,9 @@ Dialog.cs and VoicePlayer.cs, with the mods' `StopVoiceWhenDialogDismissed = 1`)
 (Cross, or the menu's close-all) or the window asked a question. A window the script closes (`msg_close`, the close-all
 opcode) or gives another line leaves its voice playing, the window's next line on another channel; a pause in the text
 before it closes the window or turns its page (`TEXT_WAIT_CLOSE` / `TEXT_WAIT_PAGE`) lasts until the voice has ended.
+In the scenes Memoria's `HoldDialogUntilSoundEnds` names (the canary play on the stage, the ending, Cid and Baku
+against the Silver Dragons, Alexander's chant, Kuja at Mount Gulug), the script's close itself waits for the voice,
+and the script with it (`config/patches.txt`, `port_voice_hold_close`).
 Stopping at every close cut lines short in the cutscenes that close their windows on a timer (the cargo ship's cockpit,
 2026-12-06).
 

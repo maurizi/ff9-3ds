@@ -9,7 +9,9 @@
  * - the script closing it (msg_close, msg_resetWindows: wrapped, config/renames.txt) or opening another line in it:
  *   the voice plays on to its end (Memoria's IsClosedByScript), unless the window asked a question;
  * - its text closing it or turning its page after a pause (TEXT_WAIT_CLOSE / TEXT_WAIT_PAGE): the pause lasts until the
- *   voice has ended (Memoria's AutoHide waits for HasDialogVoice).
+ *   voice has ended (Memoria's AutoHide waits for HasDialogVoice);
+ * - in the scenes Memoria's HoldDialogUntilSoundEnds names, the script's close waits for the voice, the script with it
+ *   (port_voice_hold_close).
  * Stopping at every close cut lines short in the cutscenes that close their windows on a timer (the cargo ship's
  * cockpit, the user's report 2026-12-06). Without a pack (and on the PC) nothing happens. Each line also goes to the
  * dialogue log (log_line). */
@@ -103,6 +105,7 @@ typedef struct {
     char names[VARIANTS][24];   /* the names tried for the line, in order (the answers' are these + "_<n>") */
     int n;
     int slot, choice; /* the voice's channel (ctr_voice_*_on); whether the window asked a question */
+    int close_held;   /* the script's close waiting for the voice (port_voice_hold_close) */
 } VoicedWindow;
 static unsigned char script_closed[VOICE_WINDOWS]; /* the window's close was the script's (msg_close, msg_resetWindows) */
 static VoicedWindow vws[VOICE_WINDOWS] = {[0 ... VOICE_WINDOWS - 1] = {.id = -1}};
@@ -236,8 +239,43 @@ void msg_open(s32 msg, s32 id, WinLayout *l, s32 flags) {
     if (bank != 276) hunt_last = -1, __builtin_memset(hunt_taken, 0, 8), __builtin_memset(hunt_held, 0, 8);
     vw->slot = free_slot(id);
     vw->id = id, vw->msg = msg, vw->bank = (int)bank, vw->uid = speaker(id), vw->page = 0, vw->choice = 0;
+    vw->close_held = 0;
     vw->multi = page_breaks(msg, -1) > 0;
     voice_page(vw);
+}
+
+/* Memoria's VoicePlayer.HoldDialogUntilSoundEnds: the lines whose window the script closes after a wait made for the
+ * text, where the scene must wait for the voice instead (by text zone, its message: the universal number, here the
+ * release's, voice_lang.py; and the field) */
+static int hold_rule(int zone, int msg) {
+    const int field = g_gameState && g_gameState->gameData ? g_gameState->gameData->fieldId : -1;
+#if VERSION_ES || VERSION_IT || VERSION_FR
+    const int kuja = 160;
+#elif VERSION_DE || VERSION_JP
+    const int kuja = 165;
+#else
+    const int kuja = 154; /* (universal 165) */
+#endif
+    return (zone == 2 && field >= 59 && field <= 67) || /* "I Want to Be Your Canary" on the stage (early game) */
+           zone == 187 ||                               /* the ending: Vivi's monologue and the stage after it */
+           (zone == 189 && (msg == 137 || msg == 138)) || /* Cid and Baku against the Silver Dragons */
+           (zone == 89 && msg >= 132 && msg <= 135) ||  /* the chant summoning Alexander */
+           (zone == 484 && msg == kuja);                /* Mount Gulug: Kuja after Zorn & Thorn ("How can that-") */
+}
+
+/* event.c's EVT_OP_MSG_CLOSE (config/patches.txt): 1 if the window's close waits for its voice (Memoria's CLOSE: a
+ * line without answers whose voice still plays, of a scene above); the script then waits on the window as
+ * EVT_OP_MSG_WAIT_WIN does, and window_poll closes it (as the script's) when the voice ends */
+int port_voice_hold_close(int i) {
+    if (i < 0 || i >= VOICE_WINDOWS) return 0;
+    VoicedWindow *vw = &vws[i];
+    if (vw->id != i || vw->choice || !g_msgWindows[i].open || !ctr_voice_busy_on(vw->slot) || !hold_rule(vw->bank, vw->msg))
+        return 0;
+#ifdef PORT_VOICE_LOG
+    if (!vw->close_held) port_log("voice %d: line %d's close waits for its voice, frame %ld\n", i, vw->msg, VSync(-1));
+#endif
+    vw->close_held = 1;
+    return 1;
 }
 
 /* each frame: the voiced line's window shut → its voice let go of (window_shut); a pause before its text closes it or
@@ -257,6 +295,11 @@ static void window_poll(VoicedWindow *vw) {
         return;
     }
     vw->choice |= (w->flags & MSGW_CHOICE) != 0;
+    if (vw->close_held && !ctr_voice_busy_on(vw->slot)) { /* (the voice over: the close the script asked for) */
+        msg_close(vw->id);
+        window_shut(vw, 1, "closed by the script once its voice ended");
+        return;
+    }
     if (w->waitFrames && w->waitFrames != MSGW_WAIT_INPUT && ctr_voice_busy_on(vw->slot)) {
         const u8 *t = msg_drawText_msg(vw->msg); /* (in a pause, textPos is on its code) */
         if (t && t[w->textPos] == TEXT_ESC && (t[w->textPos + 1] == TEXT_WAIT_CLOSE || t[w->textPos + 1] == TEXT_WAIT_PAGE))
