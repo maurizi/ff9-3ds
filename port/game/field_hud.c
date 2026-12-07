@@ -117,7 +117,8 @@ s32 evt_updateObjects(void) {
     void port_scenario_object_step(void), port_auction_step(void);
     port_scenario_object_step(); /* (scenario.c: a fixture's placing and talking) */
     port_auction_step(); /* (auction_ui.c: a tapped bid) */
-    if (choice_cross) choice_cross = 0, g_msgPadPressed |= BTN_CONFIRM; /* (Cross; Circle in JP) */
+    int port_voice_take_cross(void); /* (voice_hook.c: auto advance's press for a script that reads the pad) */
+    if (port_voice_take_cross() | choice_cross) choice_cross = 0, g_msgPadPressed |= BTN_CONFIRM; /* (Cross; Circle in JP) */
     { void port_boosters_step(void), port_autosave_step(void); port_boosters_step(); port_autosave_step(); } /* (boosters.c:
                                                               * no random encounters; autosave.c: the world map reached) */
     return evt_updateObjects_game();

@@ -48,7 +48,10 @@ On the 3DS, OPTIONS > VOICES:
 - MOD SCENES: the pack's own scenes (below); dim when the pack has none, kept as it is with VOICE PACK off.
 - AUTO ADVANCE: a voiced line's box closes once its recording has played to its end, unless it asks a question or the
   script holds it (both mods' Memoria setting `AutoDismissDialogAfterCompletion`; on by default). It does what Cross
-  does to the window (`msg_input`: `waitFrames = 1`), after the text is out.
+  does to the window (`msg_input`: `waitFrames = 1`), after the text is out. A window that ignores Cross (`TEXT_HOLD`)
+  whose script closes it on a press it reads itself (field 150, Blank's and Zidane's lines together) gets that press
+  instead, while the player hasn't control: a Confirm for the scripts when a script reads the pad
+  (`EVT_EXPR_PAD_PRESSED`, `port_script_pad_pressed`), as Memoria's `WaitAndDismiss` does.
 With no pack in the build VOICE PACK's row says so, and the others are dim.
 
 A field shows the scenes of the pack the options name when it is loaded, until another field is: a change made in

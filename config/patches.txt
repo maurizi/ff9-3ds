@@ -208,6 +208,9 @@ src/main/event.c | case EVT_OP_DISABLE_CONTROL: | case EVT_OP_DISABLE_CONTROL: p
 # A voiced line Memoria's VoicePlayer.HoldDialogUntilSoundEnds names: the script's close waits for its voice, the
 # script on the window as EVT_OP_MSG_WAIT_WIN has it; the port closes the window when the voice ends (voice_hook.c).
 src/main/event.c | msg_close(operand0); | if (port_voice_hold_close(operand0)) { g_evtActor->windowId = operand0; g_evtActor->wait = EVT_WAIT_WINDOW; return 1; } msg_close(operand0); | 1
+# A script reading the pad (a held window it closes on Cross): noted for auto advance, as Memoria's B_KEYON
+# (VoicePlayer.scriptRequestedButtonPress; voice_hook.c).
+src_equiv/main/script_text.c | t = msg_getPadPressed(); | t = port_script_pad_pressed(); | 1
 # The credit card after the Masked Man drawn alone, the bottom screen dark meanwhile (port/game/field_hud.c port_splash_running).
 src/ovl_0a/fld_main.c | fld_showSplashImage(); | port_splash_running(1); fld_showSplashImage(); port_splash_running(0); | 1
 # Fast forward's steps in battles and on the world map (port/game/boosters_battle.c, fast_world.c): their end of frame

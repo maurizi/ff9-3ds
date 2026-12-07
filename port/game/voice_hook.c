@@ -278,6 +278,39 @@ int port_voice_hold_close(int i) {
     return 1;
 }
 
+/* A line whose window ignores Cross (TEXT_HOLD: MSGW_NO_INPUT) that the script closes on a press it reads itself (field
+ * 150, Blank's and Zidane's lines together, 98 and 99: the user's report 2026-12-06). Memoria's auto advance
+ * (VoicePlayer.WaitAndDismiss) gives the scripts a Confirm when such a line's voice has ended and a script reads the
+ * pad (EBin's B_KEYON: scriptRequestedButtonPress); so here, through field_hud.c's evt_updateObjects, after the
+ * windows' input and before the scripts run. Only while the player hasn't control, where it would act for them. */
+static long script_pad_frame = -100;
+static int script_cross;
+unsigned port_script_pad_pressed(void) {
+    script_pad_frame = VSync(-1);
+    return msg_getPadPressed();
+}
+int port_voice_take_cross(void) {
+    int c = script_cross;
+    script_cross = 0;
+    return c;
+}
+
+/* auto advance (the options' AUTO ADVANCE, Memoria's AutoDismissDialogAfterCompletion), the line's voice over and its
+ * text out: what Cross does (msg_input), or for a window ignoring it, the press its script waits for; 1 if done */
+static int auto_advance(MsgWindow *w) {
+    if (!port_setting_get(SET_VOICEAUTO) || w->waitFrames != MSGW_WAIT_INPUT || (w->flags & MSGW_CHOICE)) return 0;
+    if (!(w->flags & MSGW_NO_INPUT)) {
+        w->waitFrames = 1;
+        return 1;
+    }
+    if (VSync(-1) - script_pad_frame > 4 || (g_evtState && g_evtState->controlEnabled)) return 0;
+    script_cross = 1;
+#ifdef PORT_VOICE_LOG
+    port_log("voice: a Confirm for the script reading the pad, frame %ld\n", VSync(-1));
+#endif
+    return 1;
+}
+
 /* each frame: the voiced line's window shut → its voice let go of (window_shut); a pause before its text closes it or
  * turns its page → held while the voice plays; a new page → its recording; the cursor on a question's answer → the
  * answer's */
@@ -307,13 +340,10 @@ static void window_poll(VoicedWindow *vw) {
     }
     if (vw->main_on && !ctr_voice_busy_on(vw->slot)) { /* (played to its end: auto advance, as Memoria's AutoDismiss) */
         vw->main_on = 0;
-        if (port_setting_get(SET_VOICEAUTO) && w->waitFrames == MSGW_WAIT_INPUT && !(w->flags & (MSGW_CHOICE | MSGW_NO_INPUT)))
-            w->waitFrames = 1; /* (what Cross does: msg_input) */
-        else vw->auto_wait = 1;
-    }
-    if (vw->auto_wait && port_setting_get(SET_VOICEAUTO) && w->waitFrames == MSGW_WAIT_INPUT &&
-        !(w->flags & (MSGW_CHOICE | MSGW_NO_INPUT))) /* (the text still typing when it ended: once it's out) */
-        vw->auto_wait = 0, w->waitFrames = 1;
+        vw->auto_wait = !auto_advance(w);
+    } else if (vw->auto_wait && auto_advance(w)) /* (the text still typing when it ended, or no script reading the pad
+                                                  * yet: once they are) */
+        vw->auto_wait = 0;
     if (vw->multi) {
         int page = page_breaks(vw->msg, w->pageStart);
         if (page != vw->page) {
