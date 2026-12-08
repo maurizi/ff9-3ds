@@ -4034,13 +4034,13 @@ static void icon_glyph(u32 *px, int g, int x0, int y0, u32 c, int w, int h) {
                 px[tiled(x0 + x, y0 + y, 32)] = c;
 }
 
-/* The system font's own button glyph (U+E000 A, E001 B, E002 X, E003 Y, E004 L, E005 R: the HOME menu's) for icon k,
+/* The system font's own button glyph (U+E004 L, E005 R: the HOME menu's) for icon k (4 or 5),
  * box-filtered to w x h into px (light, as the 3DS draws them); 0 if the font hasn't it (an emulator's replacement
  * font). */
 static int font_button(u32 *px, int k, int w, int h) {
     static int mapped = -1;
     if (mapped < 0) mapped = R_SUCCEEDED(fontEnsureMapped());
-    if (!mapped || k > 5) return 0;
+    if (!mapped || k < 4 || k > 5) return 0;
     CFNT_s *font = fontGetSystemFont();
     if (!font) return 0;
     int g = fontGlyphIndexFromCodePoint(font, 0xE000 + k);
@@ -4066,10 +4066,10 @@ static int font_button(u32 *px, int k, int w, int h) {
             }
     if (bx1 < bx0) return 0;
     int ew = bx1 - bx0 + 1, eh = by1 - by0 + 1;
-    /* to fit w x h, the same scale both ways (round buttons stay round), centred */
+    /* to fit w x h, the same scale both ways, centred */
     float sc = (float)ew / w > (float)eh / h ? (float)ew / w : (float)eh / h;
     int ow = (int)(ew / sc + 0.5f), oh = (int)(eh / sc + 0.5f), ox = (w - ow) / 2, oy = (h - oh) / 2;
-    const u32 light = 0xE8E8E880u, dark = 0x30303480u; /* (RGBA8 texels: r << 24 | g << 16 | b << 8 | a) */
+    const u32 light = 0xE8E8E880u; /* (RGBA8 texels: r << 24 | g << 16 | b << 8 | a) */
     for (int y = 0; y < oh; y++)
         for (int x = 0; x < ow; x++) {
             int a = 0, n = 0;
@@ -4081,15 +4081,6 @@ static int font_button(u32 *px, int k, int w, int h) {
             if (n && a * 10 > n * 15 * 3) px[tiled((unsigned)(ox + x), (unsigned)(oy + y), 32)] = light; /* (>30% inked) */
         }
 #undef A4
-    if (k < 4) { /* a round button: its inside dark, so its rim and letter read as the console's */
-        float cx = ox + (ow - 1) / 2.0f, cy = oy + (oh - 1) / 2.0f, rx = ow / 2.0f - 0.5f, ry = oh / 2.0f - 0.5f;
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++) {
-                float dx = (x - cx) / rx, dy = (y - cy) / ry;
-                u32 *t = &px[tiled((unsigned)x, (unsigned)y, 32)];
-                if (dx * dx + dy * dy < 0.85f && !*t) *t = dark;
-            }
-    }
     return 1;
 }
 
@@ -4103,12 +4094,13 @@ static void make_button_icon(int k, int w, int h) {
     }
     u32 *px = btn_tex[k].data;
     memset(px, 0, 32 * 32 * 4);
-    if (font_button(px, k, w, h)) {
+    /* (A, B, X and Y drawn here, a 5 x 7 letter: the system font's, shrunk into the PS1's 12 x 11, blurred to a blob at
+     * that size (the user: hard to read in the sword fight's instructions)) */
+    if (k >= 4 && font_button(px, k, w, h)) {
         mark_dirty(px, 32 * 32 * 4);
         return;
     }
 #define RGBA(r, g, b) ((u32)(r) << 24 | (u32)(g) << 16 | (u32)(b) << 8 | 0x80u)
-    static const u32 letter[4] = {RGBA(232, 72, 64), RGBA(240, 200, 56), RGBA(80, 144, 240), RGBA(72, 192, 104)};
     const u32 face = RGBA(48, 48, 52), rim = RGBA(176, 176, 184), text = RGBA(240, 240, 240);
     if (k < 4) { /* a round button with its coloured letter */
         float cx = (w - 1) / 2.0f, cy = (h - 1) / 2.0f, r = (w < h ? w : h) / 2.0f;
@@ -4117,7 +4109,7 @@ static void make_button_icon(int k, int w, int h) {
                 float dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy;
                 if (d2 <= r * r) px[tiled(x, y, 32)] = d2 >= (r - 1.2f) * (r - 1.2f) ? rim : face;
             }
-        icon_glyph(px, k, (w - 5) / 2, (h - 7) / 2, letter[k], w, h);
+        icon_glyph(px, k, (w - 5) / 2, (h - 7) / 2, text, w, h);
     } else { /* a shoulder button: a rounded bar with L, R, ZL or ZR */
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) {
