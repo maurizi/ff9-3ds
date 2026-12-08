@@ -86,6 +86,12 @@ static int skip_name_entry(s32 type, s32 arg) {
         return 0;
     chr_setDefaultName(g_gameState->gameData->characters[arg].name, arg);
     port_log("voice: name entry %d skipped (the voice pack's scenes)\n", (int)arg);
+    /* A box still up closes as the script's close would (its window too, shrinking: a voice playing in it plays on).
+     * The opcode's msg_closeAll after this only marks the message windows closed, their boxes left to the menu, which
+     * clears the screen; with no menu, such a box stayed up as it was until the field changed (field 50, "Who's there!?"
+     * held for its voice past the name entry right after it: Old 3DS 2026-12-08, about half the runs) */
+    for (int i = 0; i < 8; i++)
+        if (g_msgWindows[i].open) msg_close(i);
     return 1;
 }
 

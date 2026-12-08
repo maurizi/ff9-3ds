@@ -318,6 +318,24 @@ static void window_poll(VoicedWindow *vw);
 void port_voice_poll(void) {
     void port_battle_voice_poll(void);
     port_battle_voice_poll();
+#ifdef PORT_VOICE_LOG
+    static unsigned char was_open[VOICE_WINDOWS]; /* (every window's close, voiced or not, and whose) */
+    for (int i = 0; i < VOICE_WINDOWS; i++) {
+        int o = g_msgWindows[i].open != 0;
+        if (o != was_open[i])
+            port_log("voice: window %d (line %d) %s at frame %ld%s\n", i, (int)g_msgWindows[i].msgId, o ? "open" : "shut",
+                     VSync(-1), o ? "" : script_closed[i] ? ", by the script" : ", by its text");
+        was_open[i] = (unsigned char)o;
+    }
+    static unsigned char was_state[10], was_vis[10];
+    for (int i = 0; i < 10; i++) { /* (the window system's: the boxes it draws) */
+        const Window *w = &g_windows[i];
+        if (w->state != was_state[i] || w->visible != was_vis[i])
+            port_log("voice: box %d state %d visible %d at %d,%d %dx%d, frame %ld\n", i, w->state, w->visible, w->x, w->y,
+                     w->w, w->h, VSync(-1));
+        was_state[i] = w->state, was_vis[i] = w->visible;
+    }
+#endif
     for (int i = 0; i < VOICE_WINDOWS; i++)
         if (vws[i].id >= 0) window_poll(&vws[i]);
 }
