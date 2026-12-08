@@ -1482,6 +1482,25 @@ int port_button_sprites(int out[8][8]) {
     return 8;
 }
 
+/* The d-pad's sprite and its four arrows (UI_SPRITE_DPAD, then UI_SPRITE_DPAD_UP, DOWN, LEFT, RIGHT), as
+ * port_button_sprites gives the buttons: for the renderer's larger d-pads (port/game/button_layout.c) */
+int port_dpad_sprites(int out[5][8]) {
+    static const u8 ids[5] = {UI_SPRITE_DPAD, UI_SPRITE_DPAD_UP, UI_SPRITE_DPAD_DOWN, UI_SPRITE_DPAD_LEFT, UI_SPRITE_DPAD_RIGHT};
+    for (int k = 0; k < 5; k++) {
+        const SpriteDef *d = &g_uiSprites[ids[k]];
+        u32 clut = d->uvclut >> 16;
+        out[k][0] = (d->tpage & 0xF) * 64;
+        out[k][1] = (d->tpage >> 4 & 1) * 256;
+        out[k][2] = (int)(clut & 0x3F) * 16;
+        out[k][3] = (int)(clut >> 6 & 0x1FF);
+        out[k][4] = (int)(d->uvclut & 0xFF);
+        out[k][5] = (int)(d->uvclut >> 8 & 0xFF);
+        out[k][6] = d->w;
+        out[k][7] = d->h;
+    }
+    return 5;
+}
+
 /* ---- the top screen's detail views (docs/ui-design.md), drawn with the game's window and text code like the bottom
  * screen, onto the top screen over its scene (port/3ds/render.c ctr_top_ui) ------------------------------------------
  * The main menu: the party at a glance; in Status, Equip or Abilities, the chosen member's sheet (a large portrait,

@@ -4012,10 +4012,14 @@ static void note_hand(int x, int y);
  * ZL / ZR for L2 / R2. The game says where its icons are (port_button_sprites); a sprite drawn from exactly that page,
  * CLUT, uv and size is one. Start, Select and the d-pad are the same on the 3DS and stay as they are. */
 __attribute__((weak)) int port_button_sprites(int out[8][8]) { (void)out; return 0; }
+__attribute__((weak)) int port_dpad_sprites(int out[5][8]) { (void)out; return 0; }
 static int btn_def[8][8], n_btn;
 static C3D_Tex btn_tex[8];
 static int btn_made[8];
-static int is_fixed_tex(const C3D_Tex *t) { return (uintptr_t)t - (uintptr_t)btn_tex < sizeof btn_tex; } /* (the button icons') */
+static C3D_Tex big_tex[9];
+static int is_fixed_tex(const C3D_Tex *t) {
+    return (uintptr_t)t - (uintptr_t)btn_tex < sizeof btn_tex || (uintptr_t)t - (uintptr_t)big_tex < sizeof big_tex;
+} /* (the button icons') */
 
 static const u8 glyph5x7[][7] = {
     {0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11}, /* A */
@@ -4034,13 +4038,13 @@ static void icon_glyph(u32 *px, int g, int x0, int y0, u32 c, int w, int h) {
                 px[tiled(x0 + x, y0 + y, 32)] = c;
 }
 
-/* The system font's own button glyph (U+E004 L, E005 R: the HOME menu's) for icon k (4 or 5),
+/* The system font's own button glyph (U+E000 A, E001 B, E002 X, E003 Y, E004 L, E005 R: the HOME menu's) for icon k,
  * box-filtered to w x h into px (light, as the 3DS draws them); 0 if the font hasn't it (an emulator's replacement
  * font). */
 static int font_button(u32 *px, int k, int w, int h) {
     static int mapped = -1;
     if (mapped < 0) mapped = R_SUCCEEDED(fontEnsureMapped());
-    if (!mapped || k < 4 || k > 5) return 0;
+    if (!mapped || k > 5) return 0;
     CFNT_s *font = fontGetSystemFont();
     if (!font) return 0;
     int g = fontGlyphIndexFromCodePoint(font, 0xE000 + k);
@@ -4066,10 +4070,10 @@ static int font_button(u32 *px, int k, int w, int h) {
             }
     if (bx1 < bx0) return 0;
     int ew = bx1 - bx0 + 1, eh = by1 - by0 + 1;
-    /* to fit w x h, the same scale both ways, centred */
+    /* to fit w x h, the same scale both ways (round buttons stay round), centred */
     float sc = (float)ew / w > (float)eh / h ? (float)ew / w : (float)eh / h;
     int ow = (int)(ew / sc + 0.5f), oh = (int)(eh / sc + 0.5f), ox = (w - ow) / 2, oy = (h - oh) / 2;
-    const u32 light = 0xE8E8E880u; /* (RGBA8 texels: r << 24 | g << 16 | b << 8 | a) */
+    const u32 light = 0xE8E8E880u, dark = 0x30303480u; /* (RGBA8 texels: r << 24 | g << 16 | b << 8 | a) */
     for (int y = 0; y < oh; y++)
         for (int x = 0; x < ow; x++) {
             int a = 0, n = 0;
@@ -4081,6 +4085,15 @@ static int font_button(u32 *px, int k, int w, int h) {
             if (n && a * 10 > n * 15 * 3) px[tiled((unsigned)(ox + x), (unsigned)(oy + y), 32)] = light; /* (>30% inked) */
         }
 #undef A4
+    if (k < 4) { /* a round button: its inside dark, so its rim and letter read as the console's */
+        float cx = ox + (ow - 1) / 2.0f, cy = oy + (oh - 1) / 2.0f, rx = ow / 2.0f - 0.5f, ry = oh / 2.0f - 0.5f;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                float dx = (x - cx) / rx, dy = (y - cy) / ry;
+                u32 *t = &px[tiled((unsigned)x, (unsigned)y, 32)];
+                if (dx * dx + dy * dy < 0.85f && !*t) *t = dark;
+            }
+    }
     return 1;
 }
 
@@ -4094,13 +4107,12 @@ static void make_button_icon(int k, int w, int h) {
     }
     u32 *px = btn_tex[k].data;
     memset(px, 0, 32 * 32 * 4);
-    /* (A, B, X and Y drawn here, a 5 x 7 letter: the system font's, shrunk into the PS1's 12 x 11, blurred to a blob at
-     * that size (the user: hard to read in the sword fight's instructions)) */
-    if (k >= 4 && font_button(px, k, w, h)) {
+    if (font_button(px, k, w, h)) {
         mark_dirty(px, 32 * 32 * 4);
         return;
     }
 #define RGBA(r, g, b) ((u32)(r) << 24 | (u32)(g) << 16 | (u32)(b) << 8 | 0x80u)
+    static const u32 letter[4] = {RGBA(232, 72, 64), RGBA(240, 200, 56), RGBA(80, 144, 240), RGBA(72, 192, 104)};
     const u32 face = RGBA(48, 48, 52), rim = RGBA(176, 176, 184), text = RGBA(240, 240, 240);
     if (k < 4) { /* a round button with its coloured letter */
         float cx = (w - 1) / 2.0f, cy = (h - 1) / 2.0f, r = (w < h ? w : h) / 2.0f;
@@ -4109,7 +4121,7 @@ static void make_button_icon(int k, int w, int h) {
                 float dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy;
                 if (d2 <= r * r) px[tiled(x, y, 32)] = d2 >= (r - 1.2f) * (r - 1.2f) ? rim : face;
             }
-        icon_glyph(px, k, (w - 5) / 2, (h - 7) / 2, text, w, h);
+        icon_glyph(px, k, (w - 5) / 2, (h - 7) / 2, letter[k], w, h);
     } else { /* a shoulder button: a rounded bar with L, R, ZL or ZR */
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) {
@@ -4124,6 +4136,121 @@ static void make_button_icon(int k, int w, int h) {
     mark_dirty(px, 32 * 32 * 4);
 }
 
+/* The system font's A, B, X and Y and its d-pads, larger than the PS1's 12 x 11 icons: where the game's text lays them
+ * out with room for it (port/game/button_layout.c: the sword fight's diamonds), it draws a button's sprite at
+ * BIG_FACE_W x BIG_FACE_H, and a d-pad's arrow (or the plain d-pad) at BIG_PAD x BIG_PAD; the renderer draws the 3DS
+ * glyph there (U+E000-E003; U+E079-E07C the d-pad pressed up, down, left, right, U+E006 the plain one), scaled from
+ * its 23 or 24 pixels by area, its inside dark and its edges blended over that (the outside: drawn where half inked). */
+#define BIG_FACE_W 16
+#define BIG_FACE_H 17
+#define BIG_PAD 16
+static int pad_def[5][8], n_pad; /* the d-pad's sprite and its four arrows' (port_dpad_sprites) */
+/* (big_tex: A, B, X, Y; the d-pad, up, down, left, right) */
+static int big_made[9];
+static int big_ok = -1;           /* (the font has them) */
+
+/* the glyph for code point cp: its sheet, its cell's place and its inked extent */
+static int font_glyph_box(int cp, const u8 **tex, int *gx, int *gy, int *x0, int *y0, int *w, int *h, int *sw) {
+    static int mapped = -1;
+    if (mapped < 0) mapped = R_SUCCEEDED(fontEnsureMapped());
+    if (!mapped) return 0;
+    CFNT_s *font = fontGetSystemFont();
+    if (!font) return 0;
+    int g = fontGlyphIndexFromCodePoint(font, cp);
+    if (g < 0 || g == font->finf.alterCharIndex) return 0;
+    TGLP_s *tg = fontGetGlyphInfo(font);
+    if (!tg || tg->sheetFmt != GPU_A4) return 0;
+    int per = tg->nRows * tg->nLines, i = g % per;
+    *tex = fontGetGlyphSheetTex(font, g / per);
+    *gx = (i % tg->nRows) * (tg->cellWidth + 1) + 1, *gy = (i / tg->nRows) * (tg->cellHeight + 1) + 1;
+    *sw = tg->sheetWidth;
+    charWidthInfo_s *cw = fontGetCharWidthInfo(font, g);
+    const int gw = cw && cw->glyphWidth ? cw->glyphWidth : tg->cellWidth, gh = tg->cellHeight;
+    int bx0 = gw, by0 = gh, bx1 = -1, by1 = -1;
+    for (int y = 0; y < gh; y++)
+        for (int x = 0; x < gw; x++) {
+            const unsigned t = tiled((unsigned)(*gx + x), (unsigned)(*gy + y), (unsigned)*sw);
+            if (((*tex)[t >> 1] >> ((t & 1) * 4) & 15) > 3) {
+                if (x < bx0) bx0 = x;
+                if (x > bx1) bx1 = x;
+                if (y < by0) by0 = y;
+                if (y > by1) by1 = y;
+            }
+        }
+    if (bx1 < bx0) return 0;
+    *x0 = bx0, *y0 = by0, *w = bx1 - bx0 + 1, *h = by1 - by0 + 1;
+    return *w <= 32 && *h <= 32;
+}
+
+static const int big_cp[9] = {0xE000, 0xE001, 0xE002, 0xE003, 0xE006, 0xE079, 0xE07A, 0xE07B, 0xE07C};
+
+/* the sizes the game's text lays the larger icons out at; 0 if the font hasn't them (the PC, an emulator's font) */
+int port_button_big(int *face_w, int *face_h, int *pad) {
+    if (big_ok < 0) {
+        const u8 *tex;
+        int gx, gy, x0, y0, gw, gh, sw;
+        big_ok = 1;
+        for (int k = 0; k < 9; k++) big_ok &= font_glyph_box(big_cp[k], &tex, &gx, &gy, &x0, &y0, &gw, &gh, &sw);
+    }
+    *face_w = BIG_FACE_W, *face_h = BIG_FACE_H, *pad = BIG_PAD;
+    return big_ok;
+}
+
+static void make_button_big(int k) {
+    C3D_Tex *t = &big_tex[k];
+    if (!big_made[k]) {
+        if (!C3D_TexInit(t, 32, 32, GPU_RGBA8)) return;
+        C3D_TexSetFilter(t, GPU_NEAREST, GPU_NEAREST);
+        big_made[k] = 1;
+    }
+    u32 *px = t->data;
+    memset(px, 0, 32 * 32 * 4);
+    const u8 *tex;
+    int gx, gy, x0, y0, gw, gh, sw;
+    const int W = k < 4 ? BIG_FACE_W : BIG_PAD, H = k < 4 ? BIG_FACE_H : BIG_PAD;
+    if (font_glyph_box(big_cp[k], &tex, &gx, &gy, &x0, &y0, &gw, &gh, &sw)) {
+        /* at the glyph's own size: its ink (0-15) and its shape (inked, or inside its outline: what can't be reached
+         * from the cell's edge through texels less than half inked) */
+        static u8 ink[32][32], shape[32][32];
+        int stack[32 * 32], sp = 0;
+        for (int y = 0; y < gh; y++)
+            for (int x = 0; x < gw; x++) {
+                const unsigned i = tiled((unsigned)(gx + x0 + x), (unsigned)(gy + y0 + y), (unsigned)sw);
+                ink[y][x] = tex[i >> 1] >> ((i & 1) * 4) & 15, shape[y][x] = 1;
+            }
+        for (int y = 0; y < gh; y++)
+            for (int x = 0; x < gw; x++)
+                if ((x == 0 || y == 0 || x == gw - 1 || y == gh - 1) && ink[y][x] < 8 && shape[y][x])
+                    shape[y][x] = 0, stack[sp++] = y * 32 + x;
+        while (sp) {
+            const int c = stack[--sp], x = c & 31, y = c >> 5;
+            static const int ddx[4] = {1, -1, 0, 0}, ddy[4] = {0, 0, 1, -1};
+            for (int d = 0; d < 4; d++) {
+                const int nx = x + ddx[d], ny = y + ddy[d];
+                if (nx >= 0 && ny >= 0 && nx < gw && ny < gh && shape[ny][nx] && ink[ny][nx] < 8)
+                    shape[ny][nx] = 0, stack[sp++] = ny * 32 + nx;
+            }
+        }
+        /* each texel by area: the shape's share of it and the ink's; drawn where the shape covers half, light as much
+         * as it is inked, dark (the button's face) for the rest */
+        const float sx = (float)gw / W, sy = (float)gh / H;
+        const unsigned light = 0xE8, dark = 0x30;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++) {
+                int in = 0, a = 0, n = 0;
+                for (float fy = y * sy + 0.125f * sy; fy < (y + 1) * sy; fy += 0.25f * sy)
+                    for (float fx = x * sx + 0.125f * sx; fx < (x + 1) * sx; fx += 0.25f * sx) {
+                        const int ix = (int)fx, iy = (int)fy;
+                        in += shape[iy][ix] ? 15 : ink[iy][ix], a += ink[iy][ix], n++;
+                    }
+                if (!n || in * 2 < n * 15) continue;
+                const unsigned l = dark + (light - dark) * (unsigned)a / (unsigned)in;
+                px[tiled((unsigned)x, (unsigned)y, 32)] = l << 24 | l << 16 | l << 8 | 0x80u;
+            }
+    }
+    mark_dirty(px, 32 * 32 * 4);
+}
+
 /* each frame: where the game's button icons are (they come with its common images) */
 static void button_icons_frame(void) {
     int def[8][8];
@@ -4131,6 +4258,7 @@ static void button_icons_frame(void) {
     n_btn = 0;
     for (int k = 0; k < n; k++) {
         if (def[k][6] < 6 || def[k][6] > 32 || def[k][7] < 6 || def[k][7] > 32) return; /* (not loaded yet) */
+        if (def[k][6] == BIG_FACE_W && def[k][7] == BIG_FACE_H) continue; /* (set for a larger icon's draw just now) */
         if (!btn_made[k] || memcmp(def[k], btn_def[k], sizeof def[k])) {
             memcpy(btn_def[k], def[k], sizeof def[k]);
             gpu_quiet();
@@ -4138,6 +4266,7 @@ static void button_icons_frame(void) {
         }
     }
     n_btn = n;
+    n_pad = port_dpad_sprites(pad_def);
 }
 
 /* the 3DS icon a sprite stands for, -1 if it isn't a button icon */
@@ -4145,8 +4274,20 @@ PORT_HOT_PRIM static int button_icon(const Gp0Mode *m, int u, int v, int w, int 
     for (int k = 0; k < n_btn; k++) {
         const int *d = btn_def[k];
         /* (the message system draws them under another texture page: matched by CLUT, uv and size) */
-        if (u == d[4] && v == d[5] && w == d[6] && h == d[7] && m->clut_x == d[2] && m->clut_y == d[3] && btn_made[k])
-            return k;
+        if (u == d[4] && v == d[5] && m->clut_x == d[2] && m->clut_y == d[3] && btn_made[k]) {
+            if (w == d[6] && h == d[7]) return k;
+            if (k < 4 && big_ok > 0 && w == BIG_FACE_W && h == BIG_FACE_H) { /* (laid out larger: big_tex) */
+                if (!big_made[k]) gpu_quiet(), make_button_big(k);
+                return 8 + k;
+            }
+        }
+    }
+    for (int k = 0; k < n_pad && big_ok > 0; k++) {
+        const int *d = pad_def[k];
+        if (u == d[4] && v == d[5] && m->clut_x == d[2] && m->clut_y == d[3] && w == BIG_PAD && h == BIG_PAD) {
+            if (!big_made[4 + k]) gpu_quiet(), make_button_big(4 + k);
+            return 8 + 4 + k;
+        }
     }
     return -1;
 }
@@ -4197,7 +4338,7 @@ static void r_rect(const Gp0Mode *m, const Gp0Vtx *v, int w, int h) {
     if (icon >= 0) { /* (its texels all "with bit 15": tflags 2) */
         Vtx t[6];
         quad(t, v->x, v->y, v->x + w, v->y + h, 0, 0, w, h, vcolor(m, v));
-        emit(m, t, 6, v->x, v->y, v->x + w, v->y + h, &btn_tex[icon], 2);
+        emit(m, t, 6, v->x, v->y, v->x + w, v->y + h, icon < 8 ? &btn_tex[icon] : &big_tex[icon - 8], 2);
         return;
     }
     unsigned tflags = 0;
