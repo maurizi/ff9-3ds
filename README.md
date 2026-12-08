@@ -20,12 +20,9 @@ Download the builder for your computer from [Releases](https://github.com/mauriz
   HOME Menu.
 - `ff9-full.3dsx`: copy it to `/3ds/` on the SD card and start it from the Homebrew Launcher.
 
-Voice acting: the builder (and the web builder) can also add the fan voice-acting projects made for the PC release,
+> Voice acting: the builder (and the web builder) can also add the fan voice-acting projects made for the PC release,
 [KupoMail](https://www.nexusmods.com/finalfantasy9/mods/110) and [ECHO-S 9](https://www.tsunamods.com/echo-s-9/)
-(both in progress, voiced up to Lindblum so far). Tick one or both: the builder downloads its latest release (about
-500 MB each) and puts it in the game, about 200-400 MB more: dialogue, battle lines and cries, and the mods' own
-versions of the scenes they rewrote. The voices are English; with another release's discs the text stays in its
-language (the mods' own scenes, English, are left out). With both, OPTIONS > VOICES on the 3DS picks one.
+(both in progress, voiced up to Lindblum so far).
 
 Or, with nothing to install, use the [web builder](https://maurizi.github.io/ff9-3ds/): the same builder running in
 your browser. Your disc images are read on your computer and never uploaded.
