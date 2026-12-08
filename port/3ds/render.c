@@ -1535,11 +1535,16 @@ static void set_blend(int abr, int layer) { set_blend_mask(abr, layer, MASK_COPY
  * set_mask writes it. */
 static void set_blend_mask(int abr, int layer, int mask, int kind) {
     GPU_BLENDFACTOR sa = GPU_ONE, da = GPU_ZERO;
+    /* (blended: with check_mask, B + F and B - F leave a masked pixel's colour as it is, the foreground taken by 1 - its
+     * alpha: Vivi's shadow (B - F, field 100) over his legs, whose texels have bit 15, darkened them while the OT
+     * put it after them. B/2 + F/2 and B + F/4 have no factor left for it: drawn over masked pixels still) */
+    GPU_BLENDFACTOR fg = GPU_ONE;
     if (layer) {
         if (abr == 0) sa = GPU_CONSTANT_ALPHA, da = GPU_ONE_MINUS_CONSTANT_ALPHA;
         else if (abr != NO_BLEND) sa = GPU_ZERO, da = GPU_ONE;
     } else {
         int check = mask & MASK_CHECK;
+        if (check && !(mask & MASK_COPY)) fg = GPU_ONE_MINUS_DST_ALPHA;
         if (mask & MASK_COPY) sa = GPU_ONE, da = GPU_ZERO;
         else if (mask & MASK_SET) sa = GPU_CONSTANT_ALPHA, da = GPU_ZERO;           /* 1 (masked or not) */
         else if (kind == K_TEX || kind == K_TEX_P2 || kind == K_PAGE_SEMI) sa = check ? GPU_ONE_MINUS_DST_ALPHA : GPU_ONE, da = check ? GPU_ONE : GPU_ZERO;
@@ -1557,11 +1562,11 @@ static void set_blend_mask(int abr, int layer, int mask, int kind) {
         break;
     case 1: /* B + F */
         C3D_BlendingColor(0xFF000000); /* (set_mask's alpha: else as the last draw left it, a UI layer's 0x80 or 0x40) */
-        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE, sa, da);
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, fg, GPU_ONE, sa, da);
         break;
     case 2: /* B - F */
         C3D_BlendingColor(0xFF000000);
-        C3D_AlphaBlend(GPU_BLEND_REVERSE_SUBTRACT, GPU_BLEND_ADD, GPU_ONE, GPU_ONE, sa, da);
+        C3D_AlphaBlend(GPU_BLEND_REVERSE_SUBTRACT, GPU_BLEND_ADD, fg, GPU_ONE, sa, da);
         break;
     case 3: /* B + F/4 */
         C3D_BlendingColor(layer ? 0x40404040 : 0xFF404040);
