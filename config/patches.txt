@@ -209,7 +209,7 @@ src/main/event.c | case EVT_OP_DISABLE_CONTROL: | case EVT_OP_DISABLE_CONTROL: p
 # script on the window as EVT_OP_MSG_WAIT_WIN has it; the port closes the window when the voice ends (voice_hook.c).
 src/main/event.c | msg_close(operand0); | if (port_voice_hold_close(operand0)) { g_evtActor->windowId = operand0; g_evtActor->wait = EVT_WAIT_WINDOW; return 1; } msg_close(operand0); | 1
 # The sword fight's diamonds: the face buttons in the 3DS's places (A right, B bottom, from a copy of the text with
-# cross and circle swapped), the icons larger, while the window is drawn (port/game/button_layout.c).
+# cross and circle swapped), spread for the larger icons, while the window is drawn (port/game/button_layout.c).
 src/main/msg.c | msg_renderText(w, msgText); | msg_renderText(w, port_msg_text_layout(w, msgText)); port_msg_text_layout_end(); | 1
 # A script reading the pad (a held window it closes on Cross): noted for auto advance, as Memoria's B_KEYON
 # (VoicePlayer.scriptRequestedButtonPress; voice_hook.c).

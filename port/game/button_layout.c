@@ -10,16 +10,12 @@
  * release, whose A is circle (port_buttons.h): its diamond reads X, Y, A, B already. Only the drawing: the text the
  * game keeps and advances through is its own, and the swap moves nothing.
  *
- * Their size. The PS1's icons are 12 x 11; the 3DS's own glyphs, 23 or 24 pixels, shrunk to that were a blur. With the
- * renderer's larger icons (port_button_big: the system font's A, B, X, Y and d-pads, 16 pixels), the diamonds' icons
- * are drawn at that size (pen_drawSprite: the sprite's size set for the call, the pen where the larger icon goes and
- * back after), each diamond spread by a third (the icons the same distance apart, edge to edge, as the PS1's 12 pixel
- * ones), the two moved apart so the gap between them stays, and the window 4 pixels taller (msg_getLayout) with the
- * icons 2 lower in it. A d-pad with an arm lit is the 3DS glyph with that arm: the game's arrow sprite is drawn at the
- * larger size in the d-pad's place and the d-pad itself not.
+ * Their room. The renderer draws every button and d-pad icon as the system font's, 14 pixels (render.c ICON_PX),
+ * centred on the game's 12 x 11; in these diamonds, whose icons touch at 12, each is drawn 2 pixels further from its
+ * diamond's middle (pen_drawSprite) so they don't overlap.
  *
  * msg_drawText's call of msg_renderText takes the text through port_msg_text_layout and ends with
- * port_msg_text_layout_end (config/patches.txt); pen_drawSprite and msg_getLayout are wrapped (config/renames.txt). */
+ * port_msg_text_layout_end (config/patches.txt); pen_drawSprite is wrapped (config/renames.txt). */
 #define M2CTX
 #include "ff9.h"
 #include "port_textcode.h"
@@ -90,81 +86,53 @@ static int diamonds(const u8 *text, u8 *copy, int *copied) {
     return found;
 }
 
-/* (port/3ds/render.c; none on the PC: the icons as they were, only the swap) */
-__attribute__((weak)) int port_button_big(int *face_w, int *face_h, int *pad) {
-    *face_w = *face_h = *pad = 0;
+/* (port/3ds/render.c: the renderer draws the icons larger; none on the PC: only the swap) */
+__attribute__((weak)) int port_button_icons_larger(void) {
     return 0;
 }
 
-static int big, faces_drawn, pending_arm; /* (the window being drawn has a diamond, the renderer the icons) */
+static int spread, faces_drawn, pending_arm; /* (the window being drawn has a diamond, the icons larger) */
 
 unsigned char *port_msg_text_layout(void *window, unsigned char *text) {
     static u8 copy[MAX_TEXT];
-    int fw, fh, pad, copied = 0;
+    int copied = 0;
     (void)window;
 #if VERSION_JP
     const int found = diamonds(text, NULL, &copied);
 #else
     const int found = diamonds(text, copy, &copied);
 #endif
-    big = found && port_button_big(&fw, &fh, &pad);
+    spread = found && port_button_icons_larger();
     faces_drawn = pending_arm = 0;
     return copied ? copy : text;
 }
 
 void port_msg_text_layout_end(void) {
-    big = 0;
+    spread = 0;
 }
 
-WinLayout *msg_getLayout_game(s32 id, s32 *x, s32 *y, s32 *z);
-WinLayout *msg_getLayout(s32 id, s32 *x, s32 *y, s32 *z) {
-    WinLayout *l = msg_getLayout_game(id, x, y, z);
-    int fw, fh, pad;
-    const u8 *t = msg_drawText_msg(id);
-    if (l && t && port_button_big(&fw, &fh, &pad) && diamonds(t, NULL, NULL)) l->h += 4;
-    return l;
-}
-
+/* each icon of a diamond SPREAD pixels further from its middle (the d-pad's arrow with its d-pad) */
+#define SPREAD 2
 void pen_drawSprite_game(s32 i);
 void pen_drawSprite(s32 i) {
-    if (!big) {
+    const int is_face = i >= UI_SPRITE_CROSS && i <= UI_SPRITE_TRIANGLE, is_arm = i >= UI_SPRITE_DPAD_UP && i <= UI_SPRITE_DPAD_RIGHT;
+    if (!spread || (!is_face && !is_arm && i != UI_SPRITE_DPAD)) {
         pen_drawSprite_game(i);
         return;
     }
-    SpriteDef *d = &g_uiSprites[i];
-    if (i >= UI_SPRITE_DPAD_UP && i <= UI_SPRITE_DPAD_RIGHT) { /* (an arm: the d-pad drawn after it shows it) */
-        pending_arm = i;
-        pen_move(d->w, 0); /* (as drawing it would move the pen) */
-        return;
-    }
-    const int is_face = i >= UI_SPRITE_CROSS && i <= UI_SPRITE_TRIANGLE;
-    if (!is_face && i != UI_SPRITE_DPAD) {
-        pen_drawSprite_game(i);
-        return;
-    }
-    int fw, fh, pad;
-    port_button_big(&fw, &fh, &pad);
-    /* the place in its diamond: the face buttons in the text's order (top, left, right, bottom), a d-pad by its arm */
+    /* its place in its diamond: the face buttons in the text's order (top, left, right, bottom), a d-pad by its arm
+     * (drawn just before it) */
     enum { TOP, LEFT, RIGHT, BOTTOM, MIDDLE };
     int role = MIDDLE;
+    const int arm = is_arm ? i : i == UI_SPRITE_DPAD ? pending_arm : 0;
     if (is_face) role = faces_drawn < 4 ? faces_drawn : MIDDLE, faces_drawn++;
-    else if (pending_arm == UI_SPRITE_DPAD_UP) role = TOP;
-    else if (pending_arm == UI_SPRITE_DPAD_LEFT) role = LEFT;
-    else if (pending_arm == UI_SPRITE_DPAD_RIGHT) role = RIGHT;
-    else if (pending_arm == UI_SPRITE_DPAD_DOWN) role = BOTTOM;
-    const s32 drawn = is_face || !pending_arm ? i : pending_arm;
-    pending_arm = 0;
-    SpriteDef *s = &g_uiSprites[drawn];
-    const u8 ow = s->w, oh = s->h, advance = d->w;
-    const int W = is_face ? fw : pad, H = is_face ? fh : pad;
-    /* centred on the PS1 icon's place, spread from its diamond's middle by a third of the PS1's distances (8 up and
-     * down, 9 or 10 across: 3), the face buttons 5 to the right and the d-pads 5 to the left, 2 lower */
-    int dx = (d->w - W) / 2 + (is_face ? 5 : -5), dy = (d->h - H - 1) / 2 + 2;
-    dx += role == LEFT ? -3 : role == RIGHT ? 3 : 0;
-    dy += role == TOP ? -3 : role == BOTTOM ? 3 : 0;
-    s->w = (u8)W, s->h = (u8)H;
+    else if (arm == UI_SPRITE_DPAD_UP) role = TOP;
+    else if (arm == UI_SPRITE_DPAD_LEFT) role = LEFT;
+    else if (arm == UI_SPRITE_DPAD_RIGHT) role = RIGHT;
+    else if (arm == UI_SPRITE_DPAD_DOWN) role = BOTTOM;
+    pending_arm = is_arm ? i : 0;
+    const int dx = role == LEFT ? -SPREAD : role == RIGHT ? SPREAD : 0, dy = role == TOP ? -SPREAD : role == BOTTOM ? SPREAD : 0;
     pen_move(dx, dy);
-    pen_drawSprite_game(drawn);
-    pen_move(-dx - W + advance, -dy); /* (the pen as the PS1's icon leaves it) */
-    s->w = ow, s->h = oh;
+    pen_drawSprite_game(i);
+    pen_move(-dx, -dy);
 }

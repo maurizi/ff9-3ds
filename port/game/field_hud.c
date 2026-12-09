@@ -781,7 +781,12 @@ static void draw_config_overlay(void) {
         title_button(&r_log, TX("BACK", "ATR#AS", "INDIETRO", "ZUR\"UCK", "RETOUR", "@\xD3\xC4\xDE\xD9"), 0, 0);
         return;
     }
-    title_button(&r_cfgbtn, TX("3DS OPTIONS", "CONFIG. 3DS", "OPZIONI 3DS", "3DS EINST.", "OPTIONS 3DS", "3DS\xB5\xCC\xDF\xBC\xAE\xDD"), 0, 0);
+    /* (the label centred in the room right of the Y, which the renderer draws a pixel past the game's 12 x 11 each
+     * way: centred in the whole button, it touched the Y) */
+    static const char label[] = TX("3DS OPTIONS", "CONFIG. 3DS", "OPZIONI 3DS", "3DS EINST.", "OPTIONS 3DS", "3DS\xB5\xCC\xDF\xBC\xAE\xDD");
+    const int w = ui_measureLabel((u8 *)label), room = r_cfgbtn.w - 22;
+    ui_drawLabel(r_cfgbtn.x + 18 + (w < room ? (room - w) / 2 : 0), r_cfgbtn.y + (r_cfgbtn.h - 6) / 2, 2, (s32)label, 0);
+    win_drawBox(&r_cfgbtn, 3, 2);
     ui_drawSprite(r_cfgbtn.x + 4, r_cfgbtn.y + 5, 2, 6, 0); /* (Square: the 3DS's Y opens it too) */
 }
 static int config_overlay_tap(int x, int y) {

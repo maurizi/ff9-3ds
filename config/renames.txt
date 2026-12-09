@@ -97,6 +97,5 @@ src/ovl_0b/btlui_frame o0b_btl_setBannerAt o0b_btl_setBannerAt_game
 src/main/event evt_loadScripts evt_loadScripts_game
 src/main/event evt_init evt_init_game
 src/main/msg msg_init msg_init_game
-# The sword fight's diamonds drawn with larger icons, their window taller (port/game/button_layout.c).
+# The sword fight's diamonds spread for the larger icons (port/game/button_layout.c).
 src_equiv/main/script_text pen_drawSprite pen_drawSprite_game
-src/main/msg msg_getLayout msg_getLayout_game
