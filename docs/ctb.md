@@ -181,9 +181,9 @@ FF9's escape is holding L1+R1: every 62nd vsync (`BTLUI_ESCAPE_HOLD_FRAMES`) one
 
 ## 7. Battle HUD
 
-**Top screen: the Act List**, a vertical strip in the margin right of the picture.
-- The margin is 28 pixels wide in the default view (the 320×224 frame scaled to 343×240) and 40 at 1:1 (SHARP).
-  Slots 24 pixels square at 28 wide, 32 at 40: 8 slots down the screen, the current unit's at the top, larger.
+**Top screen: the Act List**, a vertical strip down the top screen's right edge, over the battle's picture (first
+designed in the 28-pixel margin beside it, 24-pixel slots: too small, the play-tester's review): the turn now at the
+top, 36 pixels, then the next six at 28.
 - Party slots are the battle portraits (`BTL_COMMON_PORTRAITS`, the cards' faces). Enemy slots are FFX-style plain
   tiles with the enemy's name shortened and a letter when there are several of a kind (GOBLN A / B), the same letter
   as on the targeting buttons. Bosses get the same tiles: Tetra Master card art exists for too few of them (Ozma,
@@ -359,8 +359,8 @@ Taken with the design review (2026-12-09):
 
 - **The Act List** (`port/game/ctb_hud.c`), drawn into the top screen's UI list (field_hud.c `top_draw`, battle mode)
   each frame of combat with turns on:
-  - the margin right of the picture, from the display's size and render.c's scale (fitted: 343 of 400 wide, a
-    28-pixel margin and 24-pixel slots, up to 8; SHARP: 40 pixels and 32-pixel slots, up to 6);
+  - over the scene's right edge, one column 24 pixels from the screen's right: the turn now 36 pixels, the next six
+    28 (with SHARP mostly in its 40-pixel margin);
   - `port_ctb_forecast` (ctb.c): the turn now, then the scheduler run forward on copies of the counters, every
     unit's next turn a rank-3 delay (Haste, Slow) after its last; held-back fills counted in once a party member is
     choosing; held, stopped or KO units out;
@@ -378,7 +378,8 @@ Taken with the design review (2026-12-09):
   each time it changes (any build: the PC host draws no top screen): Vivi's Focus (rank 2) moves her next turn from
   4th to 3rd.
 - **Seen in Azahar** (3DS test builds): the strip in a fight (Sealion and Black Waltz 1), the tiles, the turn now and
-  the preview frame; the Tonberries' A / B / C on tiles and target buttons; SHARP's 32-pixel tiles; RUN; the cards.
+  the preview frame; the Tonberries' A / B / C on tiles and target buttons; the strip over the scene, fitted and
+  SHARP; RUN; the cards.
 - **The player's path**: a random battle from the disc 1 world map with turns on, to its rewards and back to the map
   (PC host).
 - Not done yet: Haste/Slow/Stop previews seen in play (written, not exercised: the test parties have no Haste), the

@@ -1,5 +1,5 @@
-/* Turn-based battles' Act List (docs/ctb.md §7): a strip of the coming turns down the top screen's right margin, beside
- * the battle's picture. The unit whose turn it is at the top, then the next ones from ctb.c's counters. Party members
+/* Turn-based battles' Act List (docs/ctb.md §7): a strip of the coming turns down the top screen's right edge, over the
+ * battle's picture. The unit whose turn it is at the top, then the next ones from ctb.c's counters. Party members
  * are their portraits (the cards' own images), enemies plain tiles with their name's first letters and, when several
  * share a name, a letter (A, B...: the same as on the bottom screen's target buttons, battle_ui.c). While a party
  * member chooses, the slot of their own next turn is framed and moves with the command, spell, item or target
@@ -8,7 +8,6 @@
 #define M2CTX
 #include "ovl_0b.h"
 #include "port_settings.h"
-#include "psx_display.h"
 #include "ctb_core.h"
 
 extern int port_ctb_on;
@@ -147,25 +146,23 @@ int port_ctb_strip_top(void) {
     if (!port_ctb_on || g_gameState->mode != GS_MODE_BATTLE) return 0;
     Battle *b = g_gameState->gameData->ctx.battle;
     if (!b || b->phase != BTL_PHASE_COMBAT || !g_btluiState.enabled) return 0;
-    /* the margin right of the picture: its width scaled as render.c top_scale (to the 240 lines, or 1:1 with SHARP) */
-    PsxDisplayInfo d;
-    psx_gpu_display_info(&d);
-    int fw = d.w ? d.w : 320, fh = d.h ? d.h : 240;
-    int dw = port_setting_get(SET_SHARP) ? fw : fw * 240 / fh > 400 ? 400 : fw * 240 / fh;
-    int x0 = (400 + dw + 1) / 2, mw = 400 - x0;
-    if (mw < 20) return 0;
-    int sz = mw - 4 > 32 ? 32 : mw - 4, x = x0 + (mw - sz) / 2;
+    /* over the scene's right edge (the user's choice over the margin beside it, 28 pixels in the fitted view): the
+     * turn now larger, the next ones under it, on one column NOW_SZ / 2 + EDGE from the screen's right */
+    enum { NOW_SZ = 36, NEXT_SZ = 28, EDGE = 6, GAP = 3 };
+    const int cx = 400 - EDGE - NOW_SZ / 2;
     BtlUnit *list[SLOTS];
     CtbPreview pv;
     BtlUnit *cur = port_ctb_current();
     int pvon = preview(cur, &pv), self;
     int n = port_ctb_forecast(list, SLOTS, pvon ? &pv : NULL, &self);
-    int y = 6;
-    for (int i = 0; i < n && y + sz <= 236; i++) {
+    int y = EDGE;
+    for (int i = 0; i < n; i++) {
+        int sz = i == 0 ? NOW_SZ : NEXT_SZ, x = cx - sz / 2;
+        if (y + sz > 240 - EDGE) break;
         tile(list[i], x, y, sz);
         if (i == 0 && cur) frame(x, y, sz, sz, 0xF8F8F8); /* (the turn now) */
         if (i == self && pvon) frame(x, y, sz, sz, FRAME_RGB); /* (where its action puts the member's next turn) */
-        y += sz + (i == 0 ? 8 : 4);
+        y += sz + (i == 0 ? 2 * GAP + 2 : GAP);
     }
     return n > 0;
 }
