@@ -202,10 +202,12 @@ int port_ctb_strip_top(void) {
         row(list[k], x, y);
         if (k == 0 && cur) frame(x, y, ROW_W, ROW_H, 0xF8F8F8);        /* (the turn now) */
         if (k == self && pvon) frame(x, y, ROW_W, ROW_H, FRAME_RGB);   /* (where its action puts the member's next turn) */
-        /* (FFX's pointers: red from the left at the turns of the unit(s) being targeted, yellow from the right at the
-         * turn now) */
-        if (pvon && g_btlUi->menuState == BTLUI_MENU_TARGET && (pv.targets & list[k]->unitBit))
-            pointer(px - 1, y + ROW_H / 2, 1, 6, 5, 0x2828E8);
+        /* (pointers: FF9's hand from the left at the turns of the unit(s) being targeted, as its own target cursor; a
+         * yellow one from the right at the turn now, as FF9's marker over the unit whose turn it is) */
+        if (pvon && g_btlUi->menuState == BTLUI_MENU_TARGET && (pv.targets & list[k]->unitBit)) {
+            const SpriteDef *hand = &g_uiSprites[UI_SPRITE_HAND];
+            ui_drawHand(px - hand->w + 2, y + (ROW_H - hand->h) / 2, 1);
+        }
         if (k == 0 && cur) pointer(px + ROW_W + 2 * INSET + 1, y + ROW_H / 2, -1, 6, 5, 0x20D8F8);
     }
     int ph = 6 + shown * (ROW_H + ROW_GAP) - ROW_GAP + 6 + 2 * INSET;
