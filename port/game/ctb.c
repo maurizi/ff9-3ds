@@ -297,6 +297,20 @@ int port_ctb_forecast(BtlUnit **out, int n, const CtbPreview *pv, int *self) {
     return k;
 }
 
+/* the scheduler's state in the log, every unit's (the Act List's self-check, ctb_hud.c: any build, sdmc:/3ds/ff9/log.txt) */
+void port_ctb_dump(void) {
+    Battle *b = battle();
+    port_log("ctb: state at vsync %ld: cur %d rank %d wait %d write %d\n", vsync_no, cur ? idx(cur) : -1, cur_rank, cur_wait, cur_write);
+    for (BtlUnit *u = b->unitList; u; u = u->next) {
+        int i = idx(u);
+        if (i < 0 || i >= CTB_UNITS || st[i].unit != u) continue;
+        port_log("ctb:  unit %d flags %08x status %08x hp %d maxAtb %d counter %d pending %d ready %d held %d zeros %d "
+                 "cmdIssued %d menuQueue %d party_since %d\n", i, (unsigned)u->flags, (unsigned)u->status, u->hp,
+                 (int)max_atb(u), (int)st[i].counter, (int)st[i].pending, can_turn(u), held(i), st[i].zeros,
+                 u->cmdIssued, u->inMenuQueue, st[i].party_since);
+    }
+}
+
 /* ---- the end of a unit's own turn: its statuses lose one turn (FF9's timers less maxAtb / 4, §4) ---- */
 /* Poison and Venom at the end of the unit's turn, Regen at its start: once a turn, what FF9's ticks would in a turn's
  * fill at its stats (ctb_dot; btl_tickPoison / btl_tickVenomMp / btl_tickRegen's effects, with that amount) */

@@ -99,6 +99,25 @@ static void frame(int x, int y, int w, int h, u32 bgr) {
  * only: a code at or past the font's extCode (or, in JP, the kanji font's codeBase) takes two bytes. Returns its width */
 static int fit_name(BtlUnit *u, u8 *out, int size, int maxw) {
     const u8 *s = o0b_btl_getUnitName(u);
+    /* (a character's name code in it, as the game draws it (text_buildCode): that character's name. Steiner's, as an
+     * enemy, is just that, "<ESC><name of character 3>") */
+    u8 full[48];
+    int o = 0;
+    for (int i = 0; s[i] != TEXT_END && i < 32 && o < (int)sizeof full - 1; i++) {
+        const u8 *nm = NULL;
+        if (s[i] == TEXT_ESC && s[i + 1] >= TEXT_CHAR_NAME && s[i + 1] < TEXT_CHAR_NAME + 8)
+            nm = g_gameState->gameData->characters[s[i + 1] - TEXT_CHAR_NAME].name;
+        else if (s[i] == TEXT_ESC && s[i + 1] >= TEXT_PARTY_NAME && s[i + 1] < TEXT_PARTY_NAME + 4) {
+            Character *c = g_gameState->gameData->party[s[i + 1] - TEXT_PARTY_NAME];
+            nm = c ? c->name : (const u8 *)"\xFF";
+        }
+        if (nm) {
+            for (int j = 0; j < CHR_NAME_SIZE && nm[j] != TEXT_END && o < (int)sizeof full - 1; j++) full[o++] = nm[j];
+            i++;
+        } else full[o++] = s[i];
+    }
+    full[o] = TEXT_END;
+    s = full;
     Font *font = g_gameState->gameData->font, *kanji = g_gameState->gameData->kanjiFont;
     int two = font ? font->extCode >> 8 : 0, two2 = kanji ? kanji->codeBase >> 8 : 0, k = 0, w = 0;
     out[0] = TEXT_END;
@@ -194,6 +213,25 @@ int port_ctb_strip_top(void) {
     }
     n = m, self = self_m;
     if (n <= 0) return 0;
+    /* (self-check: an enemy in two rows running, while a party member can still act, is what the play-tester saw
+     * once and no test has made; the scheduler's state in the log (sdmc:/3ds/ff9/log.txt) the first time each list does it) */
+    static BtlUnit *dup_seen[AHEAD];
+    int dup = 0, alive = 0;
+    for (BtlUnit *v = b->unitList; v; v = v->next)
+        if ((v->flags & BTL_UNIT_PARTY) && v->hp) alive = 1;
+    for (int k = 0; k + 1 < n && k + 1 < ROWS; k++)
+        if (list[k] == list[k + 1] && !(list[k]->flags & BTL_UNIT_PARTY)) dup = 1;
+    if (dup && alive && __builtin_memcmp(dup_seen, list, sizeof(BtlUnit *) * (unsigned)n)) {
+        void port_ctb_dump(void);
+        void port_log(const char *, ...);
+        port_log("ctb: act list shows an enemy twice running (menu %d, preview %d rank %d targets %x):", g_btlUi->menuState,
+                 pvon, pv.rank, pv.targets);
+        for (int k = 0; k < n; k++) port_log(" %x", list[k]->unitBit);
+        port_log("\n");
+        port_ctb_dump();
+        __builtin_memset(dup_seen, 0, sizeof dup_seen);
+        __builtin_memcpy(dup_seen, list, sizeof(BtlUnit *) * (unsigned)n);
+    }
     if (cur != scroll_cur) scroll = 0, scroll_cur = cur;
     if (scroll > n - ROWS) scroll = n - ROWS > 0 ? n - ROWS : 0;
     int shown = n - scroll < ROWS ? n - scroll : ROWS;

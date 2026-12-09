@@ -499,15 +499,26 @@ static void banner_line(s32 text) {
         return;
     }
 }
+/* (the banner up now already shows this text: a script that sets it again while it is up only keeps it there, as the
+ * bomb's growth lines in the Steiner fight (battle 334) every 40 frames or so: its line plays once, not restarted) */
+static int showing(s32 text) {
+    if (!text || !g_btlBanner.active) return 0;
+    const u8 *a = &g_btlBanner.text, *b = (const u8 *)text;
+    for (int i = 0; i < 256; i++) {
+        if (a[i] != b[i]) return 0;
+        if (b[i] == TEXT_END) return 1;
+    }
+    return 0;
+}
 void o0b_btl_setBanner_game(s32 text, s32 priority);
 void o0b_btl_setBanner(s32 text, s32 priority) {
-    int shown = priority >= g_btlBanner.priority; /* (one of lower priority doesn't replace the banner) */
+    int shown = priority >= g_btlBanner.priority && !showing(text); /* (one of lower priority doesn't replace the banner) */
     o0b_btl_setBanner_game(text, priority);
     if (shown) banner_line(text);
 }
 void o0b_btl_setBannerAt_game(s32 text, s32 priority);
 void o0b_btl_setBannerAt(s32 text, s32 priority) {
-    int shown = priority >= g_btlBanner.priority;
+    int shown = priority >= g_btlBanner.priority && !showing(text);
     o0b_btl_setBannerAt_game(text, priority);
     if (shown) banner_line(text);
 }
