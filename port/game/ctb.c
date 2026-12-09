@@ -49,7 +49,12 @@ static struct {
     BtlUnit *unit;  /* the unit these are for (NULL: not seen yet) */
     int32_t counter;
     u32 status;     /* its statuses when last looked at */
-    s16 mirror;     /* the ATB value last written for it */
+    s16 mirror;     /* the ATB value last written for it (or last seen, for the unit whose turn it is) */
+    int32_t pending; /* a script's fill held back until a party turn ends (-1: none), §8's cadence */
+    u8 turned;      /* it has had a turn this battle */
+    u8 party_since; /* party turns ended since its last turn began */
+    u8 zeros;       /* script writes of 0 seen in a row (2 within HOLD_VSYNCS: held, no turns) */
+    long zero_at;   /* the vsync of the last of them */
 } st[CTB_UNITS];
 
 static BtlUnit *cur;   /* the unit whose turn it is */
@@ -59,6 +64,9 @@ static int cur_wait;   /* vsyncs the turn has waited with nothing queued */
 static int in_status;  /* inside the unit-status update: its timed block is off */
 static int run_req;    /* the RUN button (battle_ui.c) or L1 + R1 asked for Run */
 static int started;    /* the first turn's counters are set */
+static int cur_write;  /* a script's write to the turn's own unit during its turn (-1: none): applied at its end */
+static long vsync_no;  /* port_ctb_update calls */
+#define HOLD_VSYNCS 12  /* (battle scripts run each 4th vsync: a 0 written again within 3 of their frames is a hold) */
 
 static int log_on(void) { /* (FF9_CTB_LOG: each turn in the log, for tests) */
     static int v = -1;
@@ -101,6 +109,8 @@ static int surprised(void) {
 
 /* (FF9_CTB_ADD="UNIT:MASK,...": statuses added through the game's btl_addStatus as combat starts, for tests) */
 static void test_statuses(void) {
+    const char *t = getenv("FF9_CTB_TIMER"); /* (FF9_CTB_TIMER=SECONDS: the countdown started, for tests) */
+    if (t) g_clock.timer.enabled = g_clock.timer.running = 1, g_clock.timer.remaining = g_clock.timer.initial = atoi(t) * 60;
     const char *e = getenv("FF9_CTB_ADD");
     while (e && *e) {
         char *end;
@@ -113,6 +123,42 @@ static void test_statuses(void) {
                     if (mask >> k & 1) o0b_btl_addStatus(u, 1u << k);
         e = *end == ',' ? end + 1 : end;
         if (!*end) break;
+    }
+}
+
+/* a script's (or the game's) write of an ATB value, read as a counter (docs/ctb.md §8): maxAtb - value. 0 empties:
+ * a full rank-3 wait, and written again and again it holds the unit (no turns). A fill (max or max - 1: act next)
+ * of an enemy that has had a turn since the last party turn ended waits for the next one to end: an enemy re-filled
+ * every frame (Hades, Tonberry, Ozma's re-arm, the last Garuda...) acts once after each party turn, not every turn. */
+static void written(int i, BtlUnit *u, int32_t v) {
+    int32_t m = max_atb(u), c = v >= m ? 0 : v <= 0 ? m : m - v;
+    if (v <= 0) {
+        st[i].zeros = vsync_no - st[i].zero_at <= HOLD_VSYNCS ? (u8)(st[i].zeros < 2 ? st[i].zeros + 1 : 2) : 1;
+        st[i].zero_at = vsync_no;
+        st[i].pending = -1;
+        st[i].counter = m;
+        return;
+    }
+    st[i].zeros = 0;
+    if (c <= 1 && !(u->flags & BTL_UNIT_PARTY) && st[i].turned && !st[i].party_since) {
+        st[i].pending = c;
+        return;
+    }
+    st[i].pending = -1;
+    st[i].counter = c;
+}
+
+static int held(int i) { return st[i].zeros >= 2 && vsync_no - st[i].zero_at <= HOLD_VSYNCS; }
+
+/* a party turn has ended: the held-back fills are given */
+static void party_turn_ended(void) {
+    for (int i = 0; i < CTB_UNITS; i++) {
+        if (!st[i].unit) continue;
+        if (st[i].party_since < 255) st[i].party_since++;
+        if (st[i].pending >= 0) {
+            if (st[i].pending < st[i].counter) st[i].counter = st[i].pending;
+            st[i].pending = -1;
+        }
     }
 }
 
@@ -129,6 +175,7 @@ static void sync(void) {
             if (!started && (int)(u->flags & BTL_UNIT_PARTY) == surprised()) st[i].counter = m;
             st[i].status = u->status;
             st[i].mirror = u->atb;
+            st[i].pending = -1, st[i].turned = 0, st[i].party_since = 0, st[i].zeros = 0;
             continue;
         }
         u32 was = st[i].status, now = u->status, added = now & ~was;
@@ -140,8 +187,11 @@ static void sync(void) {
             if (added & BTL_STATUS_TIMED & (BTL_STATUS_POISON << k)) u->statusTimers[k] -= 1;
         if (now & (BTL_STATUS_DOOM | BTL_STATUS_GRADUAL_PETRIFY)) u->countdownStep = (s16)(ctb_turn_time(m) * 10);
         st[i].status = now;
-        if (u != cur && u->atb != st[i].mirror) /* (written: by a script, or the game's own cancels) */
-            st[i].counter = u->atb >= m ? 0 : u->atb <= 0 ? m : m - u->atb;
+        if (u->atb == st[i].mirror) continue;
+        if (u == cur) { /* (the turn's own unit: kept for the turn's end; the game's own empty when it acts is not one) */
+            cur_write = u->atb > 0 ? u->atb : -1;
+            st[i].mirror = u->atb;
+        } else written(i, u, u->atb);
     }
     if (!started) test_statuses();
     started = 1;
@@ -153,7 +203,7 @@ static void mirror(void) {
         if (i < 0 || i >= CTB_UNITS || st[i].unit != u) continue;
         if (u != cur) {
             int32_t m = max_atb(u), v = m - st[i].counter;
-            u->atb = (s16)(v < 0 ? 0 : v);
+            u->atb = (s16)(v < 1 ? 1 : v); /* (never 0: a script's 0 must show as a write) */
         }
         st[i].mirror = u->atb;
     }
@@ -242,9 +292,14 @@ static void end_turn(BtlUnit *u, int rank) {
     if (!cur_air && u->hp != 0 && !(u->status & (BTL_STATUS_KO | BTL_STATUS_PETRIFY))) status_turn(u);
     if (log_on()) port_log("ctb: end unit %d rank %d%s hp %d status %08x doom %d poison %d\n", i, rank ? rank : 3, cur_air ? " (landing)" : "",
                            u->hp, (unsigned)u->status, u->statusTimers[BTL_STATUS_DOOM_BIT - 16], u->dotTimers[1]);
-    if (i >= 0 && i < CTB_UNITS)
-        st[i].counter = ctb_delay(max_atb(u), rank ? rank : 3, (u->status & BTL_STATUS_HASTE) != 0, (u->status & BTL_STATUS_SLOW) != 0);
     cur = NULL;
+    if (i >= 0 && i < CTB_UNITS) {
+        st[i].counter = ctb_delay(max_atb(u), rank ? rank : 3, (u->status & BTL_STATUS_HASTE) != 0, (u->status & BTL_STATUS_SLOW) != 0);
+        if (cur_write > 0) written(i, u, cur_write); /* (a script set its next turn during this one: Ozma, Kraken) */
+        st[i].mirror = u->atb;
+    }
+    cur_write = -1;
+    if (u->flags & BTL_UNIT_PARTY) party_turn_ended();
 }
 
 /* ---- Run (rank 1): FF9's escape rolls, as many as holding L1 + R1 for that long makes (docs/ctb.md §6) ---- */
@@ -270,14 +325,15 @@ static void try_run(Battle *b) {
 static void start_turn(BtlUnit *u) {
     int i = idx(u);
     if (log_on()) {
+        if (g_clock.timer.enabled) port_log("ctb: timer %d frames left at vsync %d\n", (int)g_clock.timer.remaining, (int)vsync_no);
         port_log("ctb: turn unit %d (%s) hp %d status %08x |", i, u->flags & BTL_UNIT_PARTY ? "party" : "enemy", u->hp, (unsigned)u->status);
         for (int k = 0; k < CTB_UNITS; k++)
             if (st[k].unit) port_log(" %d:%d", k, (int)st[k].counter);
         port_log("\n");
     }
-    cur = u, cur_rank = 0, cur_wait = 0, cur_air = airborne(u);
+    cur = u, cur_rank = 0, cur_wait = 0, cur_air = airborne(u), cur_write = -1;
     u->atb = max_atb(u);
-    if (i >= 0 && i < CTB_UNITS) st[i].counter = 0;
+    if (i >= 0 && i < CTB_UNITS) st[i].counter = 0, st[i].mirror = u->atb, st[i].turned = 1, st[i].party_since = 0, st[i].pending = -1;
     if (cur_air) { /* (the landing: btl_updateUnitStatus's, at her turn instead of on a timer) */
         if (!(battle()->cmdFlags & BTL_CMDF_SPEAR))
             o0b_btl_queueAutoCmd(u, u->delayedCmd->cmdNo == BTL_CMD_JUMP ? BTL_CMD_SPEAR : BTL_CMD_SPEAR_TRANCE,
@@ -323,19 +379,20 @@ static int turn_done(Battle *b) {
 
 void port_ctb_update(void) {
     Battle *b = battle();
+    vsync_no++;
     if (!g_btluiState.atbOn || b->phase != BTL_PHASE_COMBAT) return; /* (a scripted stop: no turns, as no gauge fills) */
     sync();
-    static int held; /* (L1 + R1: Run once per press) */
+    static int run_held; /* (L1 + R1: Run once per press) */
     int now = (g_padHeld & (BTN_L1 | BTN_R1)) == (BTN_L1 | BTN_R1);
-    if (cur && cur->flags & BTL_UNIT_PARTY && ((now && !held) || run_req)) try_run(b);
-    held = now, run_req = 0;
+    if (cur && cur->flags & BTL_UNIT_PARTY && ((now && !run_held) || run_req)) try_run(b);
+    run_held = now, run_req = 0;
     if (cur && turn_done(b)) end_turn(cur, cur_rank == CTB_RUN ? 1 : cur_rank);
     if (!cur && !busy(b) && !(b->cmdFlags & BTL_CMDF_ESCAPE)) {
         CtbSlot s[CTB_UNITS] = {0};
         for (BtlUnit *u = b->unitList; u; u = u->next) {
             int i = idx(u);
             if (i < 0 || i >= CTB_UNITS || st[i].unit != u) continue;
-            s[i] = (CtbSlot){st[i].counter, (uint8_t)can_turn(u), (uint8_t)(u->flags & BTL_UNIT_PARTY), (uint8_t)i};
+            s[i] = (CtbSlot){st[i].counter, (uint8_t)(can_turn(u) && !held(i)), (uint8_t)(u->flags & BTL_UNIT_PARTY), (uint8_t)i};
         }
         int i = ctb_pick(s, CTB_UNITS);
         if (i >= 0) {
@@ -345,4 +402,13 @@ void port_ctb_update(void) {
         }
     }
     mirror();
+}
+
+/* ---- the field countdown timer in a battle (Festival of the Hunt, Alexandria's soldiers, Zorn & Thorn, Tantarian):
+ * it runs only while an action plays, so choosing costs no time and the actions' length still does (§8). Called
+ * around game_updateTimer (field_hud.c) ---- */
+int port_ctb_timer_frozen(void) {
+    if (!port_ctb_on || g_gameState->mode != GS_MODE_BATTLE) return 0;
+    Battle *b = battle();
+    return b && b->phase == BTL_PHASE_COMBAT && b->curCmd == NULL;
 }

@@ -5,8 +5,8 @@ system**: no real time in battle, each unit's next turn set by its Speed and by 
 List that shows the coming turns and how a chosen action moves them, and every time-based rule converted to turns.
 It is not an ATB that pauses (Memoria's "turn-based" speed): there is no gauge and no clock.
 
-Status: **Phase 1 done** (the scheduler, statuses, ranks, Run, the option and the Config rows: §13); Phase 2 (scripted
-encounters) next. The decisions taken on the design are in §12.
+Status: **Phases 1 and 2 done** (the scheduler, statuses, ranks, Run, the option and the Config rows: §13; the
+scripted encounters: §14); Phase 3 (the HUD) next. The decisions taken on the design are in §12.
 
 References: FFX's rules from the fandom pages *Final Fantasy X battle system*, *Rank (Final Fantasy X)*, *Final
 Fantasy X statuses*, *Delay (Final Fantasy X)*, and the FFX-Info CTB notes. FF9's rules from the decomp sources cited
@@ -220,11 +220,12 @@ the rules:
   Garuda once the last enemy alive; Ozma and Kraken after each of their turns; Wyerd, Zorn & Thorn 74, Chimera in
   some states; Beatrix 4/73/299 once beaten (her next turn ends the fight). In ATB the unit acts back to back as fast
   as its animations allow, the party's gauges still filling during those animations. In CTB a counter held at 0 would
-  take every turn, so these get a cadence of their own: such a unit acts once, then waits until each living party
-  member has had a turn (in ATB the party fills roughly once in the time of one or two enemy animations). Per
-  encounter in the audit, played in Phase 2.
+  take every turn, so a fill gets a cadence: an enemy filled again before a party turn has ended since its own last
+  turn waits for the next party turn to end, then acts. It acts once after each party turn (in ATB the party fills
+  roughly once in the time of one or two enemy animations). One rule for every encounter, no per-encounter tables.
 - **Event fills** (friendly monsters asking again, the last enemy alive, Epitaph and Ash follow-ups, Chimera and Lamia
-  counters): counter 0 each time, at most one extra turn per own turn for the AI-driven ones (Epitaph, Ash).
+  counters): counter 0, under the same cadence (a fill made during a party's turn, a counter or an item given, is
+  given when that turn ends).
 - **Turn commands from a counter handler** (op 0x38 level 3, Lamia 327): taken at once as a free action, as FF9
   queues them outside the gauge.
 - **Reads** of `BTL_ATTR_ATB` return 0xFFFFFF in the game (btl_getUnitAttr has no case for it); scripts that test it
@@ -311,4 +312,34 @@ Taken with the design review (2026-12-09):
 - Not done yet: the calibration of §4 (FF9's real turn cycle under ATB); Dagger's Trance eidolon (written, not
   played); the Act List self-check (with the strip, Phase 3); every script mapping beyond `counter = maxAtb - atb`
   (Phase 2).
+
+## 14. Phase 2 as built
+
+- **Script writes**, all through one function (`written` in `port/game/ctb.c`), from the ATB value seen each vsync:
+  - a value v: counter `maxAtb - v` (max: 0, max - 1: 1, max / 2: half a rank-3 delay);
+  - 0: a full rank-3 delay; 0 again within 12 vsyncs (three of the scripts' battle frames) is a **hold**: the unit
+    takes no turns while it lasts (Prison Cage 301/302). The units' ATB mirror is never 0, so a script's 0 always shows;
+  - a fill (counter 0 or 1) of an enemy that has had a turn with no party turn ended since: kept until the next party
+    turn ends (the cadence of §8). A later empty cancels it (Lamia's turn command from a counter empties her gauge when
+    it ends, as in FF9);
+  - writes to the unit whose turn it is (Ozma's and Kraken's re-arm when their turn is over) are kept and applied when
+    the turn ends, after its rank delay; the game's own empty at the end of the command is not one.
+- **The countdown timer** keeps its time while no command is being performed in combat (`port_ctb_timer_frozen`,
+  around `game_updateTimer` in field_hud.c): choosing costs nothing. Play time still counts.
+- **Battle assistance** (booster): its "ATB kept full" is off with turns (it would give the party every turn).
+- **Test knobs**: `FF9_CTB_TIMER=SECONDS` starts the countdown when combat starts; the turn log shows the time left.
+- **Played on the PC host** with turns on (synthetic parties, Cross every 30 frames, `FF9_CTB_LOG=1`), no hangs:
+  Sealion/Black Waltz 1 (21), Beatrix (4), Festival (12), Wyerd (23), Ozma (57, 211), soldiers (62), Zorn & Thorn (74,
+  835), Lani (83), Feather Circle (102), Mistodon (114), Hades (191), Black Waltz 2/3 (294, 296), Prison Cage (301, 302),
+  Sand Golem (316), Lamia (327), Bomb (334), Catoblepas (340), Mimic (45), Malboro (46), Epitaph (464), Ash (568),
+  Tonberry (872), Tiamat (933), Kraken (934), Chimera (940), Ragtime Mouse (941). Hades and Tonberry act once after each
+  party turn; longer enemy runs seen are their own speed (Speed 50 bosses: a rank-3 delay of 1600 against the party's
+  4000-6400) or a party mostly KO. Prison Cage 302's hold: the party and the second cage wait while the first cage
+  acts, until the script's message steps (counted in frames) let them go, as its lone gauge would fill in FF9.
+- **The countdown**: on a 100-second timer, the 228 vsyncs between two party turns cost it 152 frames (the menu's
+  time free), an enemy turn's 556 vsyncs 544.
+- **Not covered by these runs**: the friendly monsters (188: the fixture lacks the encounter's background) and
+  Ralvurahva (76: its return field), Ozma's and Kraken's later phases (the synthetic party falls at once), Zorn &
+  Thorn's Terra Homing (835 without Amarant), Wyerd's condition (`vd4_c8`, R42; the cadence covers it either way).
+  They need real saves (Phase 4).
 

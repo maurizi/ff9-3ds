@@ -24,6 +24,10 @@ holds; **EVENT_REACT** in a counter/react handler (once per hit or command); **C
 frame while a condition holds (back-to-back turns in ATB); **HOLD_ZERO** held at 0 every frame; **TIMER** reads the
 field countdown.
 
+**Status:** handled by one rule for every encounter (ctb.md §8, §14): writes read as counters, repeated 0 as a hold,
+repeated fills given once after each party turn. The table's "CTB mapping notes" were the starting point; §14 lists
+the encounters played.
+
 ## Needing special care
 
 - **Continuous refills** (would take every turn under CTB unless given a cadence): Hades 191 (all battle), Tonberry

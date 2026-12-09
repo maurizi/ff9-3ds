@@ -1631,13 +1631,21 @@ static int top_draw(void) {
  * it (the display's offset on the top screen), counting and undimmed, and not on the bottom (game_updateTimer, its
  * entry from outside, wrapped: timer_update's own call to timer_draw is inside their object). */
 void game_updateTimer_game(void);
-void game_updateTimer(void) {
+static void update_timer(void) {
     if (!(port_menu_state() == 1 || port_menu_state() == 2)) {
         game_updateTimer_game();
         return;
     }
     g_clock.pktPtr = &g_clock.pkt[g_gameState->gameData->drawBuf << 9]; /* (timer_update's, less the drawing) */
     game_tickClock();
+}
+/* (turn-based battles: the countdown keeps its time while no action plays, ctb.c; the play time still runs) */
+int port_ctb_timer_frozen(void);
+void game_updateTimer(void) {
+    int frozen = port_ctb_timer_frozen();
+    s32 left = g_clock.timer.remaining;
+    update_timer();
+    if (frozen) g_clock.timer.remaining = left;
 }
 static int top_timer(u32 *ot) {
     if (!(port_menu_state() == 1 || port_menu_state() == 2) || !timer_isEnabled()) return 0;

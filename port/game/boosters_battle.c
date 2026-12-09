@@ -25,7 +25,8 @@ void port_boosters_battle_step(void) {
         if (!(u->flags & BTL_UNIT_PARTY) || u->hp == 0 || (u->status & (BTL_STATUS_KO | BTL_STATUS_PETRIFY))) continue;
         u->hp = u->max->maxHp;
         u->mp = u->max->maxMp;
-        if (u->atb < u->max->maxAtb) u->atb = u->max->maxAtb;
+        extern int port_ctb_on;
+        if (!port_ctb_on && u->atb < u->max->maxAtb) u->atb = u->max->maxAtb; /* (turn-based: no gauge to fill) */
         if ((u->flags & BTL_UNIT_TRANCE_ENABLED) && !(u->status & (BTL_STATUS_VENOM | BTL_STATUS_ZOMBIE | BTL_STATUS_STOP |
                                                                   BTL_STATUS_TRANCE | BTL_STATUS_FREEZE))) {
             u->trance = 0xFF;
