@@ -451,6 +451,8 @@ void port_ctb_update(void) {
         }
     }
     mirror();
+    void port_ctb_scroll_input(void);
+    port_ctb_scroll_input(); /* (the Act List's L / R, ctb_hud.c) */
     void port_ctb_preview_log(void);
     if (log_on()) port_ctb_preview_log();
 }

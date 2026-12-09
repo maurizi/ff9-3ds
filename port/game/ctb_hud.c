@@ -21,7 +21,6 @@ int port_battle_card_of(BtlUnit *u); /* battle_ui.c: the card (0-3) showing it, 
 void *o0b_btl_getUnitName(BtlUnit *);
 s32 o0b_btlui_getAbilityState(s32);
 
-#define SLOTS 8
 #define FRAME_RGB 0x40E0F8 /* (the cards' mark for the member choosing, battle_ui.c) */
 
 /* ---- an enemy's letter: 'A' + its place among the enemies of its name, 0 if it is the only one ---- */
@@ -111,69 +110,97 @@ static void short_name(BtlUnit *u, u8 *out, int n) {
     out[k] = 0;
 }
 
-static void tile(BtlUnit *u, int x, int y, int sz) {
-    if (u->flags & BTL_UNIT_PARTY) {
-        int card = port_battle_card_of(u);
-        Character *c = u->menu ? u->menu->chr : NULL;
-        if (card >= 0 && c) {
-            int p = g_portraitByKind[c->info.b.kind];
-            const u8 *e = port_portrait(p);
-            if (e) { /* (the card's own image: its slot and key, battle_ui.c draw_cards) */
-                ctr_hud_image(4 + card, 0x200u | (u32)p, (const u16 *)e, port_portrait_face(p), 32, 32);
-                ctr_hud_draw_top(4 + card, x, y, 32, 32, sz, sz);
-                return;
-            }
-        }
-    }
-    /* (an FFX-style tile: dark, a thin light edge, the name's first letters, the letter under them) */
+/* ---- the panel: FFX's Act List, a few turns in a framed column in the top screen's top-right corner, short wide rows
+ * (a band of the party member's face; an enemy's name and letter on red); L / R scroll it (in the command menu or
+ * between turns: the target window has them as ONE / ALL) ---- */
+enum { ROW_W = 44, ROW_H = 18, ROW_GAP = 2, ROWS = 6, PAD = 8, INSET = 4, AHEAD = 16 };
+static int scroll;          /* rows scrolled down from the turn now */
+static BtlUnit *scroll_cur; /* (the turn it was scrolled in: a new turn shows the list from its top) */
+
+/* a party member's row: rows 3-18 of the portrait's 32x32 face (eyes and nose), its own image slot per card (0-3:
+ * the field screen's, unused in battle) */
+static int face_row(BtlUnit *u, int x, int y) {
+    int card = port_battle_card_of(u);
+    Character *c = u->menu ? u->menu->chr : NULL;
+    if (card < 0 || !c) return 0;
+    int p = g_portraitByKind[c->info.b.kind];
+    const u8 *e = port_portrait(p), *f = port_portrait_face(p);
+    if (!e || !f) return 0;
+    ctr_hud_image(card, 0x600u | (u32)p, (const u16 *)e, f + 3 * 32, 32, 16);
+    ctr_hud_draw_top(card, x + (ROW_W - 32) / 2, y + 1, 32, 16, 32, 16);
+    rect(x, y, ROW_W, ROW_H, 0x502818); /* (behind it: the row's dark blue) */
+    return 1;
+}
+
+static void row(BtlUnit *u, int x, int y) {
+    if ((u->flags & BTL_UNIT_PARTY) && face_row(u, x, y)) return;
+    /* (an enemy: "TON B" in the small font on FFX's red) */
+    u8 t[8];
+    short_name(u, t, 3);
+    int n = 0;
+    while (t[n]) n++;
     int letter = port_ctb_enemy_letter(u);
-    u8 name[8];
-    short_name(u, name, sz >= 30 ? 4 : 3);
-    int w = 0;
-    for (u8 *q = name; *q; q++) w += 7;
-    int ty = letter ? y + sz / 2 - 9 : y + (sz - 8) / 2;
-    ui_drawSmallDigits(x + (sz - w) / 2 + 1, ty, 1, name, TEXT_PAL_WHITE);
-    if (letter) {
-        u8 l[2] = {(u8)letter, 0};
-        ui_drawSmallDigits(x + (sz - 7) / 2 + 1, ty + 10, 1, l, TEXT_PAL_YELLOW);
+    if (letter) t[n++] = ' ', t[n++] = (u8)letter, t[n] = 0;
+    ui_drawSmallDigits(x + (ROW_W - n * 7) / 2 + 1, y + (ROW_H - 8) / 2, 1, t, TEXT_PAL_WHITE);
+    rect(x, y, ROW_W, ROW_H, 0x1818A0);
+}
+
+/* L / R alone, pressed (or repeated): scroll; from ctb.c's update */
+void port_ctb_scroll_input(void) {
+    BtlUnit *cur = port_ctb_current();
+    if (cur != scroll_cur) scroll = 0, scroll_cur = cur;
+    int st = g_btlUi->menuState;
+    if (st != BTLUI_MENU_NONE && st != BTLUI_MENU_CMD) return;
+    u32 lr = g_padHeld & (BTN_L1 | BTN_R1);
+    if (lr == (BTN_L1 | BTN_R1)) return; /* (both: Run) */
+    if ((g_padRepeat & BTN_L1) && lr == BTN_L1 && scroll > 0) scroll--, snd_playSe(SE_CURSOR);
+    if ((g_padRepeat & BTN_R1) && lr == BTN_R1 && scroll < AHEAD - ROWS) scroll++, snd_playSe(SE_CURSOR);
+    static int logged;
+    if (scroll != logged) {
+        extern char *getenv(const char *);
+        void port_log(const char *, ...);
+        if (getenv("FF9_CTB_LOG")) port_log("ctb: act list scrolled to %d\n", scroll);
+        logged = scroll;
     }
-    rect(x, y, sz, 1, 0x907860), rect(x, y + sz - 1, sz, 1, 0x907860);
-    rect(x, y + 1, 1, sz - 2, 0x907860), rect(x + sz - 1, y + 1, 1, sz - 2, 0x907860);
-    rect(x + 1, y + 1, sz - 2, sz - 2, 0x402010);
 }
 
 int port_ctb_strip_top(void) {
     if (!port_ctb_on || g_gameState->mode != GS_MODE_BATTLE) return 0;
     Battle *b = g_gameState->gameData->ctx.battle;
     if (!b || b->phase != BTL_PHASE_COMBAT || !g_btluiState.enabled) return 0;
-    /* over the scene's right edge (the user's choice over the margin beside it, 28 pixels in the fitted view): the
-     * turn now larger, the next ones under it, on one column NOW_SZ / 2 + EDGE from the screen's right */
-    enum { NOW_SZ = 36, NEXT_SZ = 28, EDGE = 6, GAP = 3 };
-    const int cx = 400 - EDGE - NOW_SZ / 2;
-    BtlUnit *list[SLOTS];
+    BtlUnit *list[AHEAD];
     CtbPreview pv;
     BtlUnit *cur = port_ctb_current();
     int pvon = preview(cur, &pv), self;
-    int n = port_ctb_forecast(list, SLOTS, pvon ? &pv : NULL, &self);
-    int y = EDGE;
-    for (int i = 0; i < n; i++) {
-        int sz = i == 0 ? NOW_SZ : NEXT_SZ, x = cx - sz / 2;
-        if (y + sz > 240 - EDGE) break;
-        tile(list[i], x, y, sz);
-        if (i == 0 && cur) frame(x, y, sz, sz, 0xF8F8F8); /* (the turn now) */
-        if (i == self && pvon) frame(x, y, sz, sz, FRAME_RGB); /* (where its action puts the member's next turn) */
-        y += sz + (i == 0 ? 2 * GAP + 2 : GAP);
+    int n = port_ctb_forecast(list, AHEAD, pvon ? &pv : NULL, &self);
+    if (n <= 0) return 0;
+    if (cur != scroll_cur) scroll = 0, scroll_cur = cur;
+    if (scroll > n - ROWS) scroll = n - ROWS > 0 ? n - ROWS : 0;
+    int shown = n - scroll < ROWS ? n - scroll : ROWS;
+    int px = 400 - PAD - ROW_W - 2 * INSET, py = PAD;
+    int x = px + INSET, y = py + INSET + 6; /* (6: room for the up arrow) */
+    for (int i = 0; i < shown; i++, y += ROW_H + ROW_GAP) {
+        int k = scroll + i;
+        row(list[k], x, y);
+        if (k == 0 && cur) frame(x, y, ROW_W, ROW_H, 0xF8F8F8);        /* (the turn now) */
+        if (k == self && pvon) frame(x, y, ROW_W, ROW_H, FRAME_RGB);   /* (where its action puts the member's next turn) */
     }
-    return n > 0;
+    int ph = 6 + shown * (ROW_H + ROW_GAP) - ROW_GAP + 6 + 2 * INSET;
+    int blink = ((u32)g_menuFrame >> 4 ^ 1) & 1; /* (the game's lists' arrows, menuConfig_drawScrollArrows) */
+    ui_drawSprite(px + (ROW_W + 2 * INSET) / 2 - 4, py + 1, 1, UI_SPRITE_SCROLL_UP, scroll ? blink : 1);
+    ui_drawSprite(px + (ROW_W + 2 * INSET) / 2 - 4, py + ph - 8, 1, UI_SPRITE_SCROLL_DOWN, scroll + shown < n ? blink : 1);
+    RECT r = {(s16)px, (s16)py, (s16)(ROW_W + 2 * INSET), (s16)ph};
+    win_drawBox(&r, 2, 2);
+    return 1;
 }
 
 /* (FF9_CTB_LOG: the preview each time it changes, from ctb.c's update, on any build: the PC host draws no top screen) */
 void port_ctb_preview_log(void) {
     static int logged = -2, lrank, ltargets;
     CtbPreview pv;
-    BtlUnit *cur = port_ctb_current(), *list[SLOTS];
+    BtlUnit *cur = port_ctb_current(), *list[AHEAD];
     if (!preview(cur, &pv)) { logged = -2; return; }
-    int self, n = port_ctb_forecast(list, SLOTS, &pv, &self);
+    int self, n = port_ctb_forecast(list, AHEAD, &pv, &self);
     if (self == logged && pv.rank == lrank && (int)pv.targets == ltargets) return;
     void port_log(const char *, ...);
     port_log("ctb: preview menu %d rank %d effect %d targets %x: next turn at %d of %d\n", g_btlUi->menuState, pv.rank, pv.effect,

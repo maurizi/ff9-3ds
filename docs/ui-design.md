@@ -126,12 +126,13 @@ with the cursor set and the game's own confirm run. port/game/battle_ui.c.)
 - Wait mode: opening a sub-list pauses ATB exactly as on PS1; no timing changes. **[done: game logic unchanged]**
 - **Turn-based battles** (the options' BATTLE page, BATTLES: TURNS; docs/ctb.md): **[done: port/game/ctb_hud.c,
   battle_ui.c]**
-  - **Top: the Act List**, a strip of the coming turns down the top screen's right edge, over the battle (36-pixel
-    slot for the turn now, framed white, then six of 28; the play-tester's choice over the 28-pixel margin beside the
-    picture, which made the slots too small): party members by their portraits (the cards' images), enemies by
-    FFX-style tiles (dark, their name's first three or four letters, and A / B / C when several share a name). While
-    a member chooses, the slot of their next turn is framed yellow and moves with the command, spell, item or target
-    highlighted (its rank; Haste, Slow, Stop on the targets).
+  - **Top: the Act List**, as FFX's: a framed column in the top screen's top-right corner (8 pixels in), six short
+    wide rows of the coming turns, L / R scrolling it (in the command menu or between turns; the target window keeps
+    them as ONE / ALL) with the game's scroll arrows. Party members by a band of their portrait's face on dark blue,
+    enemies by their name's first letters and A / B / C on FFX's red; the turn now framed white. While a member
+    chooses, the row of their next turn is framed yellow and moves with the command, spell, item or target
+    highlighted (its rank; Haste, Slow, Stop on the targets). (First a strip in the 28-pixel margin, then a column
+    of large slots over the right edge: the play-tester's review asked for FFX's.)
   - **Bottom**: RUN (a tap) in place of HOLD TO RUN; no ATB bar on the cards, the Trance bar in its place; the
     enemies' target buttons carry the same letters as the tiles. The Config screen's ATB and Battle Speed rows dim.
 - **Rewards**: the battle goes on on the top, its victory looping (the party's pose, the victory camera's sweep up
