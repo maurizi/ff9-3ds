@@ -338,8 +338,20 @@ Taken with the design review (2026-12-09):
   acts, until the script's message steps (counted in frames) let them go, as its lone gauge would fill in FF9.
 - **The countdown**: on a 100-second timer, the 228 vsyncs between two party turns cost it 152 frames (the menu's
   time free), an enemy turn's 556 vsyncs 544.
-- **Not covered by these runs**: the friendly monsters (188: the fixture lacks the encounter's background) and
-  Ralvurahva (76: its return field), Ozma's and Kraken's later phases (the synthetic party falls at once), Zorn &
-  Thorn's Terra Homing (835 without Amarant), Wyerd's condition (`vd4_c8`, R42; the cadence covers it either way).
-  They need real saves (Phase 4).
+- **The rest, with fixtures that reach them** (all with turns on, no hangs):
+  - friendly monster Nymph 188 on disc 2 (on disc 1 its background isn't on the disc): it asks first; Zidane gives
+    item 254 (`cast=14,254,0,16`: `cast=` takes an item id for the Item command), a rank-2 turn; its react fill comes
+    right after his turn; after the last item its reward scene and END;
+  - Ralvurahva 76: at HP <= 10000 its one-shot max - 1 gives it the next turn, then the scripted end (the fixture's
+    return field 2054 isn't on disc 2: after the battle only);
+  - Ozma 57/211 (level 99, Battle Assist, Shell and Protect through `FF9_CTB_ADD`): its re-arm after each turn waits
+    for the party's turn; longer runs are its Speed (1600 delays) with most of the party down. Its first Doomsday
+    wipes an unequipped party: the same under ATB;
+  - Kraken 934 with both tentacles at 1 HP (`enemy_hp.1/2=1`, Vivi's Thundaga on all through `cast=`): with both down
+    it re-arms after every turn and acts once after each party turn, never twice in a row;
+  - Terra Homing 835 with Eiko (`preset.0=6` on slot 6, which holds Marcus at story 10000): her message, the summon,
+    the fight's story end, without a turn given (the script queues it);
+  - Wyerd 23 at its third fight (`event.200=2`): both specials at once, as in ATB.
+- **Frame-timed script logic**: audited (ctb-script-audit.md, "Frame-timed logic"): only the countdown timer counts
+  real time in a way that matters; the rest is pacing inside scripted scenes.
 

@@ -124,7 +124,7 @@ void port_scenario_load(const char *path) {
         else if(!__builtin_strcmp(s,"cast")) {
             int v[4]={0,0,-1,0},n=0; char *q=eq;
             while(n<4) { char *e; long x=strtol(q,&e,0); if(e==q) port_fatal("scenario: invalid cast %s",eq); v[n++]=(int)x; if(*e!=',') break; q=e+1; }
-            if(n<2 || v[0]<1 || v[0]>0x30 || v[1]<0 || v[1]>0xBF || v[2]>8 || v[3]<0 || v[3]>255) port_fatal("scenario: invalid cast %s",eq);
+            if(n<2 || v[0]<1 || v[0]>0x30 || v[1]<0 || v[1]>(v[0]==0x0E?0xFF:0xBF) || v[2]>8 || v[3]<0 || v[3]>255) port_fatal("scenario: invalid cast %s",eq);
             scenario.cast_cmd=v[0]; scenario.cast_abil=v[1]; scenario.cast_actor=v[2]; scenario.cast_targets=v[3];
             port_scenario_cast_on=1;
         }

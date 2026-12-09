@@ -87,3 +87,28 @@ the encounters played.
 | 316, 317, 318 | Sand Golem (+ Core) | EVENT_REACT | tag 6 counter, the first time (`vd5_18`) its HP falls below the stored value: own **empty**, `0x22=1`, picks a command with op 0x38 level 4 (an enemy command from the counter), latches. Later hits on the Core answer with op 0x38 level 0. | Empty = full rank-3 delay. A command chosen from a counter handler is free (as FF9 queues it outside the gauge). |
 | 327 | Lamia | EVENT_REACT | tag 6 counter (not for items 25/103, commands 14/17/19/21/34, or 2/177): every n-th hit a counter command (op 0x38 level 1); otherwise 1 in 3, with MP >= 24: own **fill** and op 0x38 **level 3 (its turn command) from the counter handler**. | The turn command chosen in the counter is taken at once as a free action, and the fill gives it the next turn too: counter 0. Check in play that it is not two turns in a row too often. |
 | 934 (counter) | Kraken | EVENT_REACT | besides the loop row above: tag 6 counter tracks which tentacles fell below thresholds (`vd5_1f`, `vd6_12/13`) and, once (`vd6_11`), fills its own ATB and acts. | counter 0. |
+
+## Frame-timed logic (second pass)
+
+Real time can also reach a battle script through `WAIT n` (n battle frames), counters a loop function steps once a
+frame, and the system variables. Every function of every encounter was scanned for these (one-frame waits, the loops'
+polling, left out):
+- **System variables**: only the countdown (17, 21) measures time; play time (20) is read by no battle script, and no
+  battle variable (32-42, `btl_getBattleVar`) counts frames.
+- **Turn functions** (tag 5) have no WAITs at all, so an enemy's choice never waits on time (and never runs into
+  ctb.c's 600-vsync limit for a turn that queues nothing).
+- **Frame counters** compared against a threshold, 47 functions: almost all are first-pass guards (`vd6_0 == 1`: the
+  intro ran) or search loops (Ragtime Mouse's question picking, Necron's and Ozma's shuffles). The frame timers among
+  them: Prison Cage 302's message steps (30/45 frames each, while everyone is held: a scripted pause, as in FF9) and
+  Plant Brain 303's 6-10 frames before it reacts to its guest's low HP (a debounce).
+- **Long WAITs** in loop functions, 45 encounters: message and animation pacing inside scripted sequences (intros,
+  power-ups, endings, between STOP_COMBAT and RESUME: no turns run then), e.g. Valia Pira's opening power-ups, Hades',
+  Lich's, Kraken's, Tiamat's and Maliris' intros, the Ragtime Mouse quiz, Bomb 334's explosion scene once it has grown
+  (its growing is its "Grow" turn command), Terra Homing's messages before the summon.
+- **Wyerd's `vd4_c8`** (R42) is global variable 0xC8, written only by Wyerd's own encounters (23, 24): a count of
+  Wyerd battles (each one's init steps it 0 -> 1 -> 2 -> 3, 4 -> 5). In the third one (3) its turn uses ability 4,
+  then 5 (4), each stepping it; while 3 or 4 its gauge is refilled every frame. So it opens that fight with both
+  specials: under CTB too (the two Wyerds' fills, before either has had a turn, are given at once).
+
+No enemy does something every n seconds: nothing frame-timed needs converting to turns beyond the countdown timer.
+

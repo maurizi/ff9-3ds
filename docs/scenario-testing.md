@@ -223,6 +223,7 @@ Fixtures use `key=value`, with comments beginning with `#`:
 | `characters` | Exact 9 × 0x90-byte canonical character records |
 | `events` | Exact 0x800-byte canonical event variables |
 | `seed` | Override initialization RNG seed; defaults to 1 |
+| `cast` | `CMD,ABIL[,ACTOR[,TARGETS]]`: a party member's Attack queued as that command (below); with command 14 (Item), ABIL is an item id 0-255 |
 
 Blob paths are interpreted relative to the process working directory; use
 absolute SD paths on DS. Imported records contain no runtime pointers. Blob
