@@ -415,6 +415,18 @@ data, so perhaps beside `SquareRoot0` in symbols.psyq.*.txt; `SquareRoot0_table`
 it, if the signatures say), sized as `s16[192]`. The port renames its one reference when it lands.
 Done: `SquareRoot0_table` in symbols.psyq.*.txt (decomp 924c1eca), and the port uses it.
 
+### R42 (2026-12-08). Battle scripts' shared variables, and the switch targets the tools don't follow
+For the turn-based option (docs/ctb.md, docs/ctb-script-audit.md) the port maps every battle script's ATB use onto
+turns. Asked, for the scripts the audit lists:
+- what the shared script variable read as `vd4_c8` in `tools/evtscript` terms is (reference byte 0xD4, index
+  0xC8): Wyerd 23/24 test `vd4_c8 & 7` == 3 or 4 every frame to decide back-to-back turns, Mistodon 114/115/914/915
+  tests bit 3 at the start; nothing in the battle scripts writes it. Likewise `vd4_c7` bit 3 (Hades 191's intro)
+  and `sys40` bits 3/4 (`EVT_SYSVAR` 40, read by most scripts before they start: likely the entrance being done);
+- `evtdis.py` following op 0x0B / 0x0D jump tables, so the states of Prison Cage 301/302, Ozma 57/211 and
+  Kraken 934 can be read without hand-decoding;
+- the bytes Mimic 45/51's counter function has at 0x12a-0x13a (decode as MOVE_XZ and garbage: probably a battle op
+  the table lacks).
+
 ## Open findings from the port (queued while the decomp session was offline)
 
 ### F1 (2026-10-11). Definition/declaration mismatch that tools/void_returns.py misses
@@ -1019,3 +1031,11 @@ rectangle (the 3DS: Kuja's Demi filled VRAM x 200-1023, y 145-290 with 168,152,0
 The port rebuilds the PS1 bytes (config/patches.txt, port_btlfx_prev_env). Asked: say in the source that the copy is
 the original's (as the MIPS has it) and what the PS1's words make of it, ideally as an explicit expression of those
 words, so a port need not rely on the layout around the pointer.
+
+### F42 (2026-12-08). tools/evtscript/optab.json reads op 0x38 with three argument bytes
+`EVT_OP_BTL_ENEMY_CMD` (0x38, include/ff9.h) takes one u8 (the C reads one argument: btl_setEnemyCmd by the
+function level), but `optab.json` gives it `"args": "bbb"`, so `evtdis.py` loses its place after every op 0x38 and
+misreads what follows (battle scripts' counter and turn functions: 7 of 562 encounters fail to disassemble, and in
+316-318 Sand Golem, 327 Lamia and 934 Kraken an ATB write after it goes unseen). Found while auditing battle
+scripts for the turn-based option (docs/ctb.md). Asked: `"b"` for 0x38 (and a check of the other battle-only ops'
+widths against evt_execInstr).

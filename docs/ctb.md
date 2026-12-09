@@ -1,0 +1,283 @@
+# Turn-based battles (CTB): design
+
+Issue #6. An option that **replaces FF9's Active Time Battle with Final Fantasy X's Conditional Turn-Based
+system**: no real time in battle, each unit's next turn set by its Speed and by the rank of what it just did, an Act
+List that shows the coming turns and how a chosen action moves them, and every time-based rule converted to turns.
+It is not an ATB that pauses (Memoria's "turn-based" speed): there is no gauge and no clock.
+
+Status: **Phase 0 (design)**. Nothing is built. Open questions for review are in §12.
+
+References: FFX's rules from the fandom pages *Final Fantasy X battle system*, *Rank (Final Fantasy X)*, *Final
+Fantasy X statuses*, *Delay (Final Fantasy X)*, and the FFX-Info CTB notes. FF9's rules from the decomp sources cited
+below (`decomp/src/ovl_0b/`). The per-encounter script audit is [ctb-script-audit.md](ctb-script-audit.md).
+
+## 1. The option
+
+- A row in the port's options (GAME page, `port/game/field_hud.c`): **BATTLES: ACTIVE / TURNS**, a new
+  `SET_CTB` in `port/include/port_settings.h`, kept in `settings.cfg`.
+- Read once when a battle starts (`btl_init`), kept for that battle: changing it mid-battle cannot mix the two.
+- **Off**: every override below passes straight to the game's own function. The battle is the PS1's to the frame,
+  HOLD TO RUN and the ATB bars included.
+- **On**: the game's Config screen shows Battle Speed and Battle Style (Active/Wait) dimmed and unchangeable; their
+  saved values are kept, so turning CTB off brings them back.
+
+## 2. What FF9 does today (what gets replaced)
+
+Two clocks, both counting down by `atbSpeed`:
+- **The ATB** fills every vsync (60 Hz; 50 on PAL): `btl_updateAtb` (btlui.c:439), called from `btlui_updateMenu`.
+  `atb += atbSpeed` up to `maxAtb = (60 - Speed) * 160` (btl_init.c). `atbSpeed` comes from the Battle Speed
+  setting only (NTSC 8/10/14, PAL 10/12/16), times 3/2 with Haste, 2/3 with Slow. A full gauge opens the party
+  member's menu (`btlui_queueMenuUnit`) or fires the enemy's turn script (`evt_battleTrigger(BTL_CMD_ENEMY_TURN)`).
+- **Unit timers** run once per battle frame (the battle loop runs every 4th vsync, `vsyncMode = 4`):
+  `btl_updateUnitStatus` (btl_status.c:320) subtracts `atbSpeed` from the timed statuses' timers, the
+  Poison/Venom/Regen tick timers, Freya's Jump timer and Dagger's Trance eidolon timer.
+
+Both stop together when `btl_isAtbRunning()` is false (Wait mode in a sub-menu, scripted scenes). A unit's command
+finishing (`btl_finishCmd`, btl_cmd.c:881) empties its gauge; automatic commands (ids above 0x30: counters, Auto-Potion,
+Return Magic, Trance, KO, Auto-Life...) do not.
+
+## 3. The CTB model
+
+**Time is counted in ATB points**, the gauge's own unit, so every FF9 quantity converts without tables.
+- Each unit has a **counter**: the ATB points it still needs before its turn (`maxAtb - atb` in FF9's terms).
+- The scheduler takes the smallest counter, subtracts it from every active unit, and gives the turn to the unit now
+  at 0. **Ties**: party before enemies; the party in slot order, enemies in slot order. Only one unit has its turn at
+  a time; the next turn starts once that unit's command and everything it set off (counters, Return Magic,
+  Auto-Potion, KO and Trance sequences, enemy reactions) have finished.
+- **Turn delay** after a unit acts: `maxAtb * rank / 3`, so a rank-3 action costs exactly one FF9 gauge and
+  Speed keeps FF9's weight (a Speed-30 unit's rank 3 is 4800 points, a Speed-20 unit's 6400).
+- **Haste** halves and **Slow** doubles the delay set after each action (FFX; FF9's own factors are 2/3 and 3/2).
+  Slow landing also doubles the unit's current counter; Haste landing leaves it (FFX). Removing either affects the
+  next delay only.
+- **Starting counters** are FF9's own starting gauges converted: party and enemies `maxAtb - rand(maxAtb)` as
+  `btl_init` rolls them; **preemptive**: party 1 (FF9 sets max - 1), enemies a full rank 3; **back attack**: the
+  reverse. FF9's 75-frame freeze of the surprised side (`btlui_updateAtbFreeze`) becomes that full rank-3 start.
+  Model parts with `atbSpeed = 0` (tentacles, stems) never get a counter, as they never fill.
+- Units with no turns: KO, Petrify, Stop (counter frozen), Jump while airborne, `BTL_UNIT_ATB_ACTIVE` clear, and
+  units a script holds (§8). Revived units start at a rank-3 delay (FFX); Petrify and Stop keep their counter.
+- **Turn events**: *start of turn* (Regen heals, Defend ends, Sleep/Freeze/Venom/Confuse/Berserk decide the turn),
+  the action, *end of turn* (status timers and Poison/Venom count down, §4). A lost turn (Sleep, Freeze, Venom) still
+  has both events and costs a rank-3 delay.
+- **The menu**: a party member's turn opens the menu exactly as a full gauge does (`btlui_queueMenuUnit`), so the
+  game's own command, list and target code runs. Nothing moves while it is open. Only the unit whose turn it is can
+  be in the menu: the PS1's △ switch between ready members has nothing to switch to.
+- **Enemies**: their turn fires the same script trigger the full gauge does (`BTL_CMD_ENEMY_TURN`, script tag 5);
+  the script picks the command (op 0x38). A turn whose script queues nothing costs a rank-3 delay.
+
+The **Act List** is the scheduler run forward on copies of the counters: the next N turns assuming every unit uses a
+rank-3 action, and with a candidate action for the current unit, where that puts it. The same function checks the
+scheduler: in test builds, every turn taken is compared with the list's prediction at the previous turn, after
+known changes (Haste/Slow/Stop/KO/revives, script writes).
+
+Implementation, through link-time overrides (`config/overrides.txt`) with `_game` wrappers as in
+`port/game/boosters_battle.c`; each one passes through when CTB is off:
+
+| function | CTB |
+|---|---|
+| `btl_updateAtb` (btlui.c:439) | the scheduler: gives the next turn through the game's own calls; keeps `unit->atb` = `maxAtb - counter` as a mirror for anything that reads it |
+| `btl_isAtbRunning` (btlui.c:158) | true while combat runs and nothing is waiting on the scheduler, so `btl_processCmdQueue`'s gate (btl_cmd.c:430) and the game's other users behave; false inside the unit-status wrapper (below) |
+| `btl_updateUnitStatus` (btl_status.c:320) | wrapped so its time-based block (DoT, eidolon, Jump, `btl_tickStatusTimers`) does not run; the rest (tint, KO, Confuse turning) does |
+| `btl_finishCmd` (btl_cmd.c:881) | sets the rank delay, then the end-of-turn events |
+| `btl_addStatus` / `btl_removeStatus` | Slow landing doubles the counter; Stop freezes it; revival sets rank 3 |
+| `btl_setUnitAttr` / `btl_getUnitAttr`, `BTL_ATTR_ATB` (btl_attr.c:387) | script writes become counter writes (§8); reads keep the game's value |
+| `btlui_pollEscape` (btlui.c:802), `btlui_updateAtbFreeze` (btlui.c:600) | off: escape is a command (§6); the freeze is the start counter |
+| `btl_drawStatusCountdown` (btl_popup.c:500) | Doom/Gradual Petrify show turns left |
+
+## 4. Statuses and other timers
+
+FF9 sets each timed status's timer when it lands (`btl_addStatus`, btl_status.c:194) and counts it down by
+`atbSpeed` every battle frame. In one gauge's fill (`maxAtb / atbSpeed` vsyncs) a timer loses
+`maxAtb / 4` points whatever the battle speed, Haste or Slow. **CTB keeps FF9's timers as they are and subtracts
+`maxAtb / 4` at the end of each of the unit's own turns** (lost turns included, airborne Jump turns excluded, as FF9
+doesn't count while the gauge is inactive). Every status lasts as many of its victim's turns as it lasted gauges in
+FF9, Spirit and Speed keep their roles, and no table is needed.
+
+Durations, from the timer's scale on the disc (battle status table, `BTL_COMMON_STATUS_INFO`) and the formulas in
+`btl_addStatus`, in the victim's turns:
+- Group A, `timerScale * (60 - Spirit) * 8`: turns = `timerScale * (60 - Spr) / (5 * (60 - Spd))`.
+- Group B, `timerScale * Spirit * 8`: turns = `timerScale * Spr / (5 * (60 - Spd))`.
+
+| status | group | scale | Spd = Spr = 15 | 25 / 25 | 35 / 35 | Spd 25, Spr 15 | Spd 25, Spr 35 | Spd 40, Spr 25 |
+|---|---|---|---|---|---|---|---|---|
+| Poison | A | 30 | 6 | 6 | 6 | 7.7 | 4.3 | 10.5 |
+| Sleep | A | 25 | 5 | 5 | 5 | 6.4 | 3.6 | 8.8 |
+| Slow | A | 40 | 8 | 8 | 8 | 10.3 | 5.7 | 14 |
+| Heat, Freeze | A | 20 | 4 | 4 | 4 | 5.1 | 2.9 | 7 |
+| **Doom**, **Gradual Petrify** | A | 25 | **5** | **5** | **5** | 6.4 | 3.6 | 8.8 |
+| Regen, Shell, Protect | B | 45 | 3 | 6.4 | 12.6 | 3.9 | 9 | 11.2 |
+| Haste, Reflect | B | 40 | 2.7 | 5.7 | 11.2 | 3.4 | 8 | 10 |
+| Float, Vanish | B | 30 | 2 | 4.3 | 8.4 | 2.6 | 6 | 7.5 |
+
+(Fractions: a status ends at the first turn end that takes its timer below 0, so 5.7 lasts 6 turns. Mini has a
+scale but no timer, `BTL_STATUS_TIMED` leaves it out.)
+
+**Doom and Gradual Petrify** already come out at FFX's 5 for a unit whose Speed equals its Spirit (most of the
+party, most enemies within a few points), 4-6 for a typical spread. The count over the unit
+(`btl_drawStatusCountdown`) shows turns left: `ceil(timer / (maxAtb / 4))`, so it starts at 5 and goes down by
+one on each of the victim's turns. FF9's 10-to-1 count was in tenths of the timer, not turns.
+
+The **real FF9 turn cycle** is longer than a gauge's fill: the gauge waits while the menu is open (Active mode), the
+command waits in the queue and the animation plays, and status timers run all the while. So FF9's statuses last
+fewer turns in play than the table says. Phase 1 measures it on the PC host (statuses' life in turns under ATB in
+a few fights) and, if it matters, the per-turn decrement takes a factor for it.
+
+**Damage and healing over time** (`btl_initDotTimer`, btl_status.c:718): the same rule, the tick timers lose
+`maxAtb / 4` per turn and each time one runs out FF9's tick happens (maxHP/16; Venom also maxMP/16). Poison
+and Venom at the end of the victim's turn, Regen at its start. In ticks per turn: Poison `(60 - Spd) / Spr`
+(1.4 at 25/25: about 9% of max HP a turn), Venom half that, Regen `(60 - Spd) / (60 - Spr)` (1 at equal stats).
+FF9's poison stays much milder than FFX's 25%.
+
+The other statuses:
+- **Sleep, Freeze**: the turn comes and is lost (rank-3 delay); a physical hit wakes / shatters as in FF9.
+- **Venom**: every turn is lost; it never runs out (FF9: no timer).
+- **Stop**: no turns and no timers while it lasts (FF9: the gauge and timers stop); FF9 gives it no timer, so it
+  lasts until cured.
+- **Heat**: as FF9, acting while heated is KO; the turn still comes.
+- **Confuse, Berserk**: the turn is taken automatically (`btl_autoAttack`, as FF9 does on a full gauge).
+- **Silence, Blind, Zombie, Trouble, Confuse, Berserk**: no timer in FF9, none here (FFX counts some of them).
+- **Defend**: lasts until the unit's next turn (FF9 removes it at the next command).
+- **Jump** (`(60 - Spr) * 4 * 10`): Freya is airborne for about one of her turns; she lands (Spear) as her next
+  turn, and in Trance takes off again with it. Her airborne turn is not a turn for her statuses.
+- **Dagger's Trance eidolon** (`(60 - Spr) * 200` per summon, btl_finishCmd): the same conversion, 5 of her turns at
+  equal stats; it gets its own slot in the Act List and fires as the free command it is.
+- **Trance gauge**: no time involved (it fills on damage and empties per action); unchanged.
+- **Automatic commands** (Counter, Return Magic, Auto-Potion, Charge!, Cover, Auto-Life, enemy counters and
+  reactions): free, as in FF9; they don't move anyone's counter. Auto-Life's revival sets a rank-3 delay.
+
+## 5. Ranks
+
+FFX's scale: 1 instant (Escape, weapon change), 2 quick (Item, Defend, Cheer, Focus), 3 normal (Attack, most
+spells), 4 slow (Haste, Holy, the Breaks), 5 and up heavy (Flare 5, Ultima 6). Proposed for FF9 (a table in
+`port/game/ctb_ranks.c`, ability id → rank, 3 when absent):
+
+| rank | commands and abilities |
+|---|---|
+| 1 | Change, Run (§6) |
+| 2 | Item, Defend, Focus, Skill: Flee, Detect, What's That!?, Annoy; Blu Mag: Angel's Snack |
+| 3 | Attack, Steal (Mug), Jump (take-off), Eat, Cook, Throw; Wht Mag: Cure, Cura, Life, Scan, Panacea, Stona, Esuna, Shell, Protect, Silence, Mini, Reflect, Confuse, Berserk, Blind, Float, Dispel, Might, Jewel, Regen; Blk Mag: Fire, Fira, Blizzard, Blizzara, Thunder, Thundara, Sleep, Slow, Poison, Bio, Osmose, Drain, Demi, Water; Blu Mag: Goblin Punch, LV3 Def-less, Aqua Breath, Matra Magic, Limit Glove, 1,000 Needles, Pumpkin Head, Frog Drop, White Wind, Vanish, Frost, Mustard Bomb, Magic Hammer; Skill: Soul Blade, Lucky Seven, Thievery; Flair/Elan: Chakra, Spare Change, No Mercy, Aura, Curse, Revive, Demi Shock; Dragon: Lancer, Reis's Wind, White Draw, Luna; Dyne: Free Energy, Tidal Flame; Swd Art: Darkside, Minus Strike; Swd Mag: as the spell; Dbl Wht/Dbl Blk (FFX's Doublecast: fixed 3) |
+| 4 | Haste, Curaga, Full-Life, Holy, Firaga, Blizzaga, Thundaga, Stop, Death, Break, Comet; Blu Mag: LV5 Death, LV4 Holy, Doom, Roulette, Mighty Guard, Bad Breath, Night, Twister, Earth Shake, Auto-Life; Skill: Sacrifice; Flair/Elan: Countdown; Dragon: Dragon Breath, Six Dragons, Cherry Blossom, Dragon's Crest; Dyne: Scoop Art, Shift Break; Swd Art: Iai Strike, Power/Armor/Mental/Magic Break, Charge!, Thunder Slash; summons: Shiva, Ifrit, Ramuh, Carbuncle |
+| 5 | Flare, Meteor, Doomsday; Dyne: Stellar Circle 5, Meo Twister; Swd Art: Stock Break, Climhazzard, Shock; summons: Atomos, Odin, Leviathan, Fenrir, Phoenix |
+| 6 | Dyne: Solution 9, Grand Lethal; summons: Bahamut, Ark, Madeen |
+
+- Swd Mag uses the spell's rank (Swd Mag Flare 5). Seiken (Steiner and Beatrix guest) the Swd Art's.
+- Trance abilities (Dyne, Elan, Dbl Wht/Blk, Seiken) keep their base ability's rank: Trance's own speed is that
+  it acts more powerfully per turn, as in FF9.
+- **Enemies**: rank 3 for every ability, with per-encounter overrides where the audit (§8) or play finds a fight
+  that needs it (a boss's big attack taking it longer to come back, for instance).
+- **Dbl Wht/Dbl Blk** at a fixed 3 lets two -ga spells cost one normal turn (FFX's Doublecast does the same); the
+  alternative is the higher of the two spells' ranks (§12).
+
+## 6. Escaping
+
+FF9's escape is holding L1+R1: every 62nd vsync (`BTLUI_ESCAPE_HOLD_FRAMES`) one roll of `btl_rollFlee` (about
+12.5% between equal levels), while time runs. CTB has no running time, so escape becomes a **Run** command:
+- A rank-1 command (a button next to DEFEND and CHANGE; L1+R1 picks it as before). It makes as many of FF9's rolls
+  as a rank-1 delay of the runner would have taken at the normal battle speed: `maxAtb / 3 / (10 * 62)`, about 3 at
+  Speed 25 (~33% between equal levels), 4 at Speed 15. Fights that can't be escaped say so as before
+  (`btl_tryEscape`).
+- Zidane's Skill Flee stays the sure escape it is, at rank 2.
+- PAL counts its own way (50 Hz, normal `atbSpeed` 12); the rolls are computed from the version's own constants.
+
+## 7. Battle HUD
+
+**Top screen: the Act List**, a vertical strip in the margin right of the picture.
+- The margin is 28 pixels wide in the default view (the 320×224 frame scaled to 343×240) and 40 at 1:1 (SHARP).
+  Slots 24 pixels square at 28 wide, 32 at 40: 8 slots down the screen, the current unit's at the top, larger.
+- Party slots are the battle portraits (`BTL_COMMON_PORTRAITS`, the cards' faces). Enemy slots are FFX-style plain
+  tiles with the enemy's name shortened and a letter when there are several of a kind (GOBLN A / B), the same letter
+  as on the targeting buttons. Bosses whose Tetra Master card exists use the card picture (`FILE_CARD_IMAGES`, read
+  from the disc at battle start as the Card menu does), where it suits: Ozma, Hades, Tantarian, Ash and a few
+  others; most story bosses (Black Waltzes, Beatrix, Kuja, Necron) have none and keep the tile.
+- **Previews in the strip**: with a command, spell, item or target highlighted, a ghost of the current unit's slot
+  shows where it lands; Haste, Slow or Stop on a target moves or removes that target's slots; Dagger's eidolon has
+  its own slot.
+- The strip sits at screen depth in 3D (no parallax), outside the masked edge.
+- Nothing else changes on top: the scene, the ability banner, the target hand, the game's ready marker, damage
+  numbers. The Doom and Gradual Petrify numbers over a unit count its turns.
+
+**Bottom screen** (`port/game/battle_ui.c`), small changes only:
+- HOLD TO RUN becomes a **RUN** button with DEFEND and CHANGE (the top band keeps PAUSE and fast-forward).
+- The cards lose the ATB bar; the Trance bar takes its place. No turn counts on the cards.
+- Tapping another ready member's card (the PS1's △) is gone; the card of the unit whose turn it is stays marked.
+- Lists keep their 6 rows; the target panel is unchanged apart from the enemy letters.
+- `docs/ui-design.md`'s Battle section is updated with it.
+
+## 8. Battle scripts
+
+Enemy AI is event script; scripts see the ATB through the unit property `BTL_ATTR_ATB` (0x28) and use real time
+through `WAIT` and the field countdown timer. The full per-encounter audit is [ctb-script-audit.md](ctb-script-audit.md);
+the rules:
+
+**ATB writes** (`btl_setUnitAttr`), mapped through `counter = maxAtb - value`, which is exact in ATB points:
+- `atb = maxAtb` ("act now": preemptive turns, friendly monsters, reactions): counter 0, its turn comes next.
+- `atb = maxAtb - 1` (Ozma, Lani, Ralvurahva, Black Waltz 2, Blank): counter 1, next after anyone already at 0.
+- `atb = maxAtb / 2` (Tiamat, Kraken): half a rank-3 delay.
+- `atb = 0` (Zorn & Thorn on a hit, Catoblepas, Sand Golem, Ragtime Mouse; Black Waltz 3 and Mistodon on some
+  party members at the start): a full rank-3 delay.
+- **Held at 0 every frame** (Prison Cage 301 and 302): no turns while held; the counter resumes from a rank-3 delay
+  when released. 302 holds everyone through message steps it counts in frames: a scripted pause.
+- **Re-filled every frame while a condition holds**: Hades 191 and Tonberry 872-874 all battle; Feather Circle /
+  Garuda once the last enemy alive; Ozma and Kraken after each of their turns; Wyerd, Zorn & Thorn 74, Chimera in
+  some states; Beatrix 4/73/299 once beaten (her next turn ends the fight). In ATB the unit acts back to back as fast
+  as its animations allow, the party's gauges still filling during those animations. In CTB a counter held at 0 would
+  take every turn, so these get a cadence of their own: such a unit acts once, then waits until each living party
+  member has had a turn (in ATB the party fills roughly once in the time of one or two enemy animations). Per
+  encounter in the audit, played in Phase 2.
+- **Event fills** (friendly monsters asking again, the last enemy alive, Epitaph and Ash follow-ups, Chimera and Lamia
+  counters): counter 0 each time, at most one extra turn per own turn for the AI-driven ones (Epitaph, Ash).
+- **Turn commands from a counter handler** (op 0x38 level 3, Lamia 327): taken at once as a free action, as FF9
+  queues them outside the gauge.
+- **Reads** of `BTL_ATTR_ATB` return 0xFFFFFF in the game (btl_getUnitAttr has no case for it); scripts that test it
+  (Prison Cage 302, Ralvurahva 76) keep getting that value.
+- `BTL_ATTR_TERRA_HOMING` (Zorn & Thorn 835): fills the gauge and queues the summon: counter 0.
+
+**Real time in scripts**:
+- `WAIT n` in a loop counts battle frames. Animation and camera waits are not turns and stay as they are. Waits that
+  pace the AI (an enemy that does something every n frames) are listed in the audit; they become turns.
+- **The field countdown timer** (`EVT_SYSVAR_TIMER_SECONDS`/`_ENABLED`): Festival of the Hunt (12-14, 20, 30-35),
+  Alexandria's soldiers (62-64), Zorn & Thorn 74, Tantarian 930. Its seconds keep running in battle on the PS1,
+  menus included. With CTB it runs only while an action plays: time spent choosing costs nothing, the actions'
+  length still does (the Festival's score depends on how many fights fit in the time). Checked per fight in Phase 2.
+- **Scripted phases** (`BTL_SETVAR_STOP_COMBAT`, `EVT_GB_BATTLE_NO_HUD`): the scheduler gives no turns while combat is
+  stopped, as the gauges don't fill; the counters carry over when combat resumes.
+
+## 9. Supporting abilities and items
+
+- **Auto-Haste / Auto-Regen / Auto-Float / Auto-Reflect / Auto-Life** (permanent statuses, no timers): unchanged.
+- **Alert** (no back attacks), **Initiative** (more preemptive strikes): unchanged, they act on the encounter roll.
+- **Counter, Eye 4 Eye, Return Magic, Auto-Potion, Cover**: free, as FF9 (§4).
+- **Chemist, Clear Headed, Insomniac...**: no timing involved.
+- Items that cast timed statuses use §4's conversion; Phoenix Down revives with a rank-3 delay.
+
+## 10. Testing
+
+- PC host unit tests of the scheduler (`tests/` or a `--ctb-test` mode): ties, Haste/Slow, Stop, revives, script
+  writes, start counters, status countdowns and DoT against the formulas above.
+- The Act List self-check (§3) in every test build: a turn that doesn't match the prediction is logged.
+- The calibration in §4 (statuses' real life in turns under ATB, PC host).
+- Scenario runs (`docs/scenario-testing.md`) of the scripted fights: Prison Cage 301/302, Black Waltz 2/3 294/296,
+  Zorn & Thorn 74/835, Hades 191, Ozma 57/211, Lani 83, Ralvurahva 76, Tiamat/Kraken 933/934, Mistodon, Ragtime
+  Mouse, the friendly monsters, Festival of the Hunt, Beatrix 4/73/299, Blank 337, preemptive and back attacks, Jump
+  in Trance, the eidolon, Dbl Wht/Blk, counters.
+- With the option off: the existing battle scenarios must give the same frames as before (it is the PS1's battle).
+- Then the real player path (New Game / Continue) in Azahar and on the Old 3DS.
+
+## 11. Phases
+
+0. **This design**, the rank table, the script audit. (now)
+1. **Scheduler and statuses**: the option, the overrides of §3, the §4 conversions, ranks, Run, unit tests, the
+   calibration.
+2. **Scripted encounters**: the §8 mappings, the continuous-ready cadences, the countdown timer, scenario runs.
+3. **HUD**: the Act List strip and previews, the bottom-screen changes, the Config rows dimmed, docs.
+4. **Emulator and hardware passes**, the real player path.
+
+## 12. Open questions
+
+1. **Doom / Gradual Petrify**: the conversion gives 5 at equal Speed and Spirit (3.6-8.8 over the spread above).
+   Keep that, or a fixed 5 for every unit as FFX does?
+2. **Haste / Slow**: FFX's halve/double (proposed) or FF9's own 2/3 and 3/2?
+3. **Dbl Wht / Dbl Blk**: fixed rank 3 (FFX) or the higher of the two spells' ranks?
+4. **Run** at rank 1 with about a third of a turn's rolls (faithful to FF9's odds per unit of time), or one sure
+   attempt with a different chance?
+5. **The countdown timer** only running during actions (proposed), or not at all in battle?
+6. The **rank table** in §5: anything to move?
