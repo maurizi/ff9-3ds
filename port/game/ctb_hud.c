@@ -195,8 +195,15 @@ int port_ctb_strip_top(void) {
     int blink = ((u32)g_menuFrame >> 4 ^ 1) & 1; /* (the game's lists' arrows, menuConfig_drawScrollArrows) */
     ui_drawSprite(px + (ROW_W + 2 * INSET) / 2 - 4, py + 1, 1, UI_SPRITE_SCROLL_UP, scroll ? blink : 1);
     ui_drawSprite(px + (ROW_W + 2 * INSET) / 2 - 4, py + ph - 8, 1, UI_SPRITE_SCROLL_DOWN, scroll + shown < n ? blink : 1);
-    RECT r = {(s16)px, (s16)py, (s16)(ROW_W + 2 * INSET), (s16)ph};
-    win_drawBox(&r, 2, 2);
+    /* (the panel's frame and background from plain rectangles, as its rows: the game's window box (win_drawBox) tiles
+     * its sides and fill through a texture window, and in the top screen's list on a battle's drawn frames those
+     * pieces were left out: the frame flickered every fourth VBlank on the console) */
+    const int pw = ROW_W + 2 * INSET;
+    rect(px, py, pw, 2, 0xB8B0A8), rect(px, py + ph - 2, pw, 2, 0xB8B0A8);
+    rect(px, py + 2, 2, ph - 4, 0xB8B0A8), rect(px + pw - 2, py + 2, 2, ph - 4, 0xB8B0A8);
+    rect(px + 2, py + 2, pw - 4, 1, 0x403830), rect(px + 2, py + ph - 3, pw - 4, 1, 0x403830);
+    rect(px + 2, py + 3, 1, ph - 6, 0x403830), rect(px + pw - 3, py + 3, 1, ph - 6, 0x403830);
+    rect(px + 3, py + 3, pw - 6, ph - 6, 0x382418);
     return 1;
 }
 

@@ -358,7 +358,9 @@ Taken with the design review (2026-12-09):
 
 - **The Act List** (`port/game/ctb_hud.c`), drawn into the top screen's UI list (field_hud.c `top_draw`, battle mode)
   each frame of combat with turns on:
-  - a framed panel (the game's window box) 8 pixels in from the top screen's top-right corner: five rows of 34x34
+  - a framed panel 8 pixels in from the top screen's top-right corner (its frame and background plain rectangles: the
+    game's window box tiles its sides and fill through a texture window, and in the top screen's list those pieces
+    dropped out on a battle's drawn frames on the Old 3DS, a flicker every fourth VBlank; captured with the agent): five rows of 34x34
     pixels from 16 turns ahead, scrolled with L / R alone (repeat as the game's lists; in the command menu or between
     turns, the target window keeps them as ONE / ALL; L + R is Run), back to the top at each turn; the game's scroll
     arrows (UI_SPRITE_SCROLL_UP/DOWN) where turns are hidden;
