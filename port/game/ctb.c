@@ -507,6 +507,18 @@ void port_ctb_update(void) {
     port_ctb_scroll_input(); /* (the Act List's L / R, ctb_hud.c) */
     void port_ctb_preview_log(void);
     if (log_on()) port_ctb_preview_log();
+    if (log_on()) { /* (the Act List's order each time it changes) */
+        static int last[8], nlast = -1;
+        BtlUnit *fl[8];
+        int fn = port_ctb_forecast(fl, 8, NULL, NULL), same = fn == nlast;
+        for (int k = 0; k < fn && same; k++) same = last[k] == idx(fl[k]);
+        if (!same) {
+            port_log("ctb: act list at vsync %ld:", vsync_no);
+            for (int k = 0; k < fn; k++) port_log(" %d", last[k] = idx(fl[k]));
+            port_log("%s\n", cur ? "" : " (between turns)");
+            nlast = fn;
+        }
+    }
 }
 
 /* ---- the field countdown timer in a battle (Festival of the Hunt, Alexandria's soldiers, Zorn & Thorn, Tantarian):
