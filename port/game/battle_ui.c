@@ -107,24 +107,26 @@ void port_battle_ui_frame(void) {
             }
         } else ended = 0;
     }
-    { /* RUN held: the escape poll's own steps (escapeHeld, the hold count, btl_tryEscape) */
+    { /* RUN held: the escape poll's own steps (escapeHeld, the hold count, btl_tryEscape); turn-based, RUN is a
+       * command of the member's turn (ctb.c port_ctb_run), once per touch */
         int tx, ty;
-        running = 0;
-        if (battle && sys_shown && g_btluiState.atbOn && ctr_touch_held(&tx, &ty) &&
-            tx >= r_run.x && tx < r_run.x + r_run.w && ty - ctr_ui_oy >= r_run.y && ty - ctr_ui_oy < r_run.y + r_run.h) {
+        extern int port_ctb_on;
+        void port_ctb_run(void);
+        static int touched_before;
+        int touched = battle && sys_shown && g_btluiState.atbOn && ctr_touch_held(&tx, &ty) &&
+            tx >= r_run.x && tx < r_run.x + r_run.w && ty - ctr_ui_oy >= r_run.y && ty - ctr_ui_oy < r_run.y + r_run.h;
+        running = touched;
+        if (touched && port_ctb_on) {
+            if (!touched_before) port_ctb_run();
+        } else if (touched) {
             volatile Unk80104E68 *st = &g_btluiState;
-            running = 1;
-            extern int port_ctb_on;
-            void port_ctb_run(void);
-            if (port_ctb_on) port_ctb_run(); /* (turn-based: Run, a command of the turn, ctb.c) */
-            else {
             g_gameState->gameData->ctx.battle->escapeHeld = 1;
             if (st->escapeFrames++ >= 0x3D) {
                 st->escapeFrames = 0;
                 o0b_btl_tryEscape(1);
             } else o0b_btl_tryEscape(0);
-            }
         }
+        touched_before = touched;
     }
     if (battle && !forced) {
         had = (g_gameState->config & TARGET_WINDOW) != 0;
@@ -159,6 +161,11 @@ static BtlUnit *party_unit(int i) {
     if (!g_btluiState.enabled || !ram_ok(g_btluiPanel, sizeof *g_btluiPanel) || i >= g_btluiPanel->rowCount) return NULL;
     BtlUnit *u = g_btluiPanel->units[i];
     return ram_ok(u, sizeof *u) ? u : NULL;
+}
+int port_battle_card_of(BtlUnit *u) { /* (ctb_hud.c: the card, and so the portrait slot, of a member) */
+    for (int i = 0; i < 4; i++)
+        if (party_unit(i) == u) return i;
+    return -1;
 }
 
 /* a solid bar (a TILE packet) into ot */
@@ -240,11 +247,15 @@ static void draw_cards(void) {
         int active = !u->cmdIssued && !g_btluiPanel->cantAct[i];
         /* (the bars' filled parts over the screen's layer at each present, ctr_hud_bar: drawn in the layer, a bar a
          * pixel longer was the whole screen drawn again, at nearly every VBlank while the party's bars fill) */
-        gauge(x + 40, y + 25, 102, 4, u->atb, u->max->maxAtb, g_btluiPanel->atbKind[i], active);
-        bar(&g_ot[3], x + 40, y + 25, 102, 4, 0x302018);
+        extern int port_ctb_on; /* (turn-based: no gauge to fill, ctb.c; the Trance bar in its place) */
+        if (!port_ctb_on) {
+            gauge(x + 40, y + 25, 102, 4, u->atb, u->max->maxAtb, g_btluiPanel->atbKind[i], active);
+            bar(&g_ot[3], x + 40, y + 25, 102, 4, 0x302018);
+        }
         if (u->flags & 0x40000000u) {
-            gauge(x + 40, y + 31, 102, 3, u->trance, 255, 1, active);
-            bar(&g_ot[3], x + 40, y + 31, 102, 3, 0x301830);
+            int ty = port_ctb_on ? y + 25 : y + 31;
+            gauge(x + 40, ty, 102, 3, u->trance, 255, 1, active);
+            bar(&g_ot[3], x + 40, ty, 102, 3, 0x301830);
         }
         if (g_btlUi->cmdUnit == u) bar(&g_ot[2], r_cards.x + 2, y + 1, 2, 32, 0x40E0F8); /* (the member choosing) */
     }
@@ -433,7 +444,15 @@ static int draw_targets(void) {
             text_formatNumber(u->mp, a, 3, 1);
             ui_drawSmallDigits(r->x + 108, r->y + 20, 2, a, (s16)(u->max->maxMp / 6) >= u->mp ? TEXT_PAL_YELLOW : TEXT_PAL_WHITE);
         } else /* (an enemy grey when KO, as the game's window) */
+        {
             text_drawBlock(r->x + 12, r->y + 7, 2, (u8 *)o0b_btl_getUnitName(u), o0b_btl_hasStatus(u, BTL_STATUS_KO) & 0xFF ? TEXT_PAL_GREY : 0);
+            int port_ctb_enemy_letter(BtlUnit *);
+            int letter = port_ctb_enemy_letter(u); /* (turn-based: A, B... as on the Act List's tiles, ctb_hud.c) */
+            if (letter) {
+                u8 l[2] = {(u8)letter, 0};
+                ui_drawSmallDigits(r->x + r->w - 16, r->y + 9, 2, l, TEXT_PAL_YELLOW);
+            }
+        }
         if (u->flags >> 29 & 1) bar(&g_ot[2], r->x + 3, r->y + 6, 3, r->h - 12, 0x40E0F8);
         win_drawBox(r, 4, 2);
     }
@@ -498,12 +517,15 @@ int port_battle_hud_draw(void) {
     sys_shown = 0;
     if (g_btluiState.enabled) { /* PAUSE and RUN: with the party (party_unit), not over the battle's opening alone */
         static const u8 pause[] = TX("PAUSE", "PAUSA", "PAUSA", "PAUSE", "PAUSE", "\xCE\xDF\xB0\xBD\xDE"), run[] = TX("HOLD TO RUN", "HUIR", "FUGA", "FLUCHT", "FUITE", "@\xC6\xB9\xDE\xD9");
+        static const u8 run1[] = TX("RUN", "HUIR", "FUGA", "FLUCHT", "FUITE", "@\xC6\xB9\xDE\xD9"); /* (turn-based: a tap) */
         sys_shown = g_btluiState.started != 0;
         int w = ui_measureLabel((u8 *)pause);
         ui_drawLabel(r_pause.x + (r_pause.w - w) / 2, r_pause.y + 11, 2, (s32)pause, 0);
         win_drawBox(&r_pause, 4, 2);
-        w = ui_measureLabel((u8 *)run);
-        ui_drawLabel(r_run.x + (r_run.w - w) / 2, r_run.y + 11, 2, (s32)run, running ? 1 : 0);
+        extern int port_ctb_on;
+        const u8 *rl = port_ctb_on ? run1 : run;
+        w = ui_measureLabel((u8 *)rl);
+        ui_drawLabel(r_run.x + (r_run.w - w) / 2, r_run.y + 11, 2, (s32)rl, running ? 1 : 0);
         win_drawBox(&r_run, 4, 2);
         if (port_fast_shown()) port_fast_icon(&r_fast, 4);
     }

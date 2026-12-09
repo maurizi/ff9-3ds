@@ -34,4 +34,12 @@ static inline int32_t ctb_turn_time(int32_t maxAtb) { return maxAtb / 4; }
  * battle speed (one roll every 62 vsyncs, atbSpeed 10). At least one. */
 int ctb_run_rolls(int32_t maxAtb);
 
+/* what the action highlighted in a menu would do (the Act List's preview, ctb.c port_ctb_forecast) */
+enum { CTB_PV_NONE, CTB_PV_HASTE, CTB_PV_SLOW, CTB_PV_STOP };
+typedef struct {
+    int rank;          /* its rank (0: a normal turn's) */
+    unsigned targets;  /* the units it aims at (BtlUnit.unitBit mask) */
+    int effect;        /* CTB_PV_*: on those units' turns */
+} CtbPreview;
+
 #endif

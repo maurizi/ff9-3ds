@@ -124,6 +124,15 @@ with the cursor set and the game's own confirm run. port/game/battle_ui.c.)
   cursor follows; physical controls drive the same state. **[done: ENEMY / PARTY buttons (party with HP), ALL / ONE,
   BACK, for both kinds of targeting; a tap targets that unit and confirms at once]**
 - Wait mode: opening a sub-list pauses ATB exactly as on PS1; no timing changes. **[done: game logic unchanged]**
+- **Turn-based battles** (the options' BATTLE page, BATTLES: TURNS; docs/ctb.md): **[done: port/game/ctb_hud.c,
+  battle_ui.c]**
+  - **Top: the Act List**, a strip of the coming turns down the right margin beside the picture (24-pixel slots in
+    the 28-pixel margin of the fitted view, 32 in SHARP's 40): the turn now at the top, framed white; party members by
+    their portraits (the cards' images), enemies by FFX-style tiles (dark, their name's first three or four letters,
+    and A / B / C when several share a name). While a member chooses, the slot of their next turn is framed yellow
+    and moves with the command, spell, item or target highlighted (its rank; Haste, Slow, Stop on the targets).
+  - **Bottom**: RUN (a tap) in place of HOLD TO RUN; no ATB bar on the cards, the Trance bar in its place; the
+    enemies' target buttons carry the same letters as the tiles. The Config screen's ATB and Battle Speed rows dim.
 - **Rewards**: the battle goes on on the top, its victory looping (the party's pose, the victory camera's sweep up
   to where the PS1 fades, again and again), while the PS1's reward windows run on the bottom (A advances them as
   before); the battle fades and leaves once they close. The rewards run inside the battle's exit (ovl_65's code

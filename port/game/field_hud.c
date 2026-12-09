@@ -1612,7 +1612,9 @@ __attribute__((unused)) static void party_overview(void) {
 int port_menu_top_draw(void);
 static int top_draw(void) {
     int port_battle_help_top(void);
-    if (g_gameState->mode == 2 && !port_menu_state()) return port_battle_help_top(); /* (battle_ui.c) */
+    int port_ctb_strip_top(void);
+    if (g_gameState->mode == 2 && !port_menu_state()) return port_battle_help_top() | port_ctb_strip_top(); /* (battle_ui.c; the
+                                                                                                  * turn-based Act List, ctb_hud.c) */
     int port_tm_top_draw(void);
     if (g_gameState->mode == GS_MODE_TETRA_MASTER) return port_tm_top_draw(); /* (tm_ui.c) */
     int port_rewards_top(void);

@@ -5,8 +5,8 @@ system**: no real time in battle, each unit's next turn set by its Speed and by 
 List that shows the coming turns and how a chosen action moves them, and every time-based rule converted to turns.
 It is not an ATB that pauses (Memoria's "turn-based" speed): there is no gauge and no clock.
 
-Status: **Phases 1 and 2 done** (the scheduler, statuses, ranks, Run, the option and the Config rows: §13; the
-scripted encounters: §14); Phase 3 (the HUD) next. The decisions taken on the design are in §12.
+Status: **Phases 1-3 done** (the scheduler, statuses, ranks, Run, the option and the Config rows: §13; the scripted
+encounters: §14; the HUD: §15); Phase 4 (hardware passes, the player path on the Old 3DS) next. The decisions taken on the design are in §12.
 
 References: FFX's rules from the fandom pages *Final Fantasy X battle system*, *Rank (Final Fantasy X)*, *Final
 Fantasy X statuses*, *Delay (Final Fantasy X)*, and the FFX-Info CTB notes. FF9's rules from the decomp sources cited
@@ -354,4 +354,33 @@ Taken with the design review (2026-12-09):
   - Wyerd 23 at its third fight (`event.200=2`): both specials at once, as in ATB.
 - **Frame-timed script logic**: audited (ctb-script-audit.md, "Frame-timed logic"): only the countdown timer counts
   real time in a way that matters; the rest is pacing inside scripted scenes.
+
+## 15. Phase 3 as built
+
+- **The Act List** (`port/game/ctb_hud.c`), drawn into the top screen's UI list (field_hud.c `top_draw`, battle mode)
+  each frame of combat with turns on:
+  - the margin right of the picture, from the display's size and render.c's scale (fitted: 343 of 400 wide, a
+    28-pixel margin and 24-pixel slots, up to 8; SHARP: 40 pixels and 32-pixel slots, up to 6);
+  - `port_ctb_forecast` (ctb.c): the turn now, then the scheduler run forward on copies of the counters, every
+    unit's next turn a rank-3 delay (Haste, Slow) after its last; held-back fills counted in once a party member is
+    choosing; held, stopped or KO units out;
+  - party slots: the card's portrait image (its HUD slot and key, battle_ui.c), drawn on the top; enemy slots: a dark
+    tile with a light edge, the name's first 3 (4 with SHARP) letters in the small font, the letter under them;
+  - the preview: in the command menu the highlighted command (its single ability: Attack, Defend, Change...), in a
+    list the ability under the cursor, while targeting the chosen one and the units marked; its rank places the
+    member's own next slot (framed yellow), and Haste, Slow and Stop on the marked units change theirs. Items rank 2.
+- **Bottom screen** (`battle_ui.c`): RUN, a tap (once per touch) that runs the member's Run (ctb.c); the cards
+  without the ATB bar, the Trance bar where it was; the enemies' target buttons with the letters (same function as
+  the tiles, `port_ctb_enemy_letter`).
+- **The self-check** (FF9_CTB_LOG): when a turn ends the list's next unit is kept; at the next turn a different unit
+  is logged unless something it can't foresee happened between (a script's write, a status that changes turns, a KO).
+  0 differences in 214 turns over six fights (21, 191, 302, 327, 74, 872). `FF9_CTB_LOG` also logs the preview
+  each time it changes (any build: the PC host draws no top screen): Vivi's Focus (rank 2) moves her next turn from
+  4th to 3rd.
+- **Seen in Azahar** (3DS test builds): the strip in a fight (Sealion and Black Waltz 1), the tiles, the turn now and
+  the preview frame; the Tonberries' A / B / C on tiles and target buttons; SHARP's 32-pixel tiles; RUN; the cards.
+- **The player's path**: a random battle from the disc 1 world map with turns on, to its rewards and back to the map
+  (PC host).
+- Not done yet: Haste/Slow/Stop previews seen in play (written, not exercised: the test parties have no Haste), the
+  Old 3DS cost of drawing the strip each frame (Phase 4).
 

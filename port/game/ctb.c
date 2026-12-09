@@ -66,6 +66,8 @@ static int run_req;    /* the RUN button (battle_ui.c) or L1 + R1 asked for Run 
 static int started;    /* the first turn's counters are set */
 static int cur_write;  /* a script's write to the turn's own unit during its turn (-1: none): applied at its end */
 static long vsync_no;  /* port_ctb_update calls */
+static BtlUnit *predicted; /* the Act List's next turn when the last one ended (the self-check, FF9_CTB_LOG) */
+static int disturbed;  /* something the list can't foresee changed since (a script's write, a status, a KO) */
 #define HOLD_VSYNCS 12  /* (battle scripts run each 4th vsync: a 0 written again within 3 of their frames is a hold) */
 
 static int log_on(void) { /* (FF9_CTB_LOG: each turn in the log, for tests) */
@@ -131,6 +133,7 @@ static void test_statuses(void) {
  * of an enemy that has had a turn since the last party turn ended waits for the next one to end: an enemy re-filled
  * every frame (Hades, Tonberry, Ozma's re-arm, the last Garuda...) acts once after each party turn, not every turn. */
 static void written(int i, BtlUnit *u, int32_t v) {
+    disturbed = 1;
     int32_t m = max_atb(u), c = v >= m ? 0 : v <= 0 ? m : m - v;
     if (v <= 0) {
         st[i].zeros = vsync_no - st[i].zero_at <= HOLD_VSYNCS ? (u8)(st[i].zeros < 2 ? st[i].zeros + 1 : 2) : 1;
@@ -179,6 +182,7 @@ static void sync(void) {
             continue;
         }
         u32 was = st[i].status, now = u->status, added = now & ~was;
+        if ((was ^ now) & (NO_TURN | LOST_TURN | BTL_STATUS_HASTE | BTL_STATUS_SLOW | BTL_STATUS_JUMP)) disturbed = 1;
         if ((was & BTL_STATUS_KO) && !(now & BTL_STATUS_KO)) st[i].counter = m; /* (revived: a normal turn's wait) */
         if (added & BTL_STATUS_SLOW) st[i].counter *= 2;                        /* (FFX: Slow doubles the wait) */
         /* (a timed status counts its turns: it ends at the turn end that takes its timer below 0, so one landing
@@ -234,6 +238,46 @@ static int queue_busy(Battle *b) {
 
 static int busy(Battle *b) {
     return b->curCmd != NULL || queue_busy(b) || g_btlUi->menuState != BTLUI_MENU_NONE || g_btlUi->queueCount;
+}
+
+BtlUnit *port_ctb_current(void) { return port_ctb_on ? cur : NULL; }
+
+/* ---- the Act List (ctb_hud.c): the coming turns from the counters, every unit's next one a rank-3 delay after its
+ * last; the unit whose turn it is first, its next turn after the action highlighted in its menu (pv: that action's
+ * rank, and what it does to its targets' turns). out gets up to n units; *self (if given) the index of the current
+ * unit's next turn, -1 if not in the list. ---- */
+int port_ctb_forecast(BtlUnit **out, int n, const CtbPreview *pv, int *self) {
+    Battle *b = battle();
+    if (self) *self = -1;
+    if (!port_ctb_on || !started || b->phase != BTL_PHASE_COMBAT || n <= 0) return 0;
+    CtbSlot s[CTB_UNITS] = {0};
+    int32_t d[CTB_UNITS] = {0};
+    for (BtlUnit *u = b->unitList; u; u = u->next) {
+        int i = idx(u);
+        if (i < 0 || i >= CTB_UNITS || st[i].unit != u) continue;
+        int haste = (u->status & BTL_STATUS_HASTE) != 0, slow = (u->status & BTL_STATUS_SLOW) != 0;
+        int ready = u == cur || (can_turn(u) && !held(i));
+        int32_t c = st[i].counter, m = max_atb(u);
+        if (cur && (cur->flags & BTL_UNIT_PARTY) && st[i].pending >= 0 && st[i].pending < c) c = st[i].pending;
+        if (pv && (pv->targets & u->unitBit)) {
+            if (pv->effect == CTB_PV_HASTE) haste = 1;
+            else if (pv->effect == CTB_PV_SLOW && !slow) slow = 1, c *= 2;
+            else if (pv->effect == CTB_PV_STOP) ready = 0;
+        }
+        d[i] = ctb_delay(m, 3, haste, slow);
+        if (u == cur) c = ctb_delay(m, pv && pv->rank ? pv->rank : cur_rank && cur_rank != CTB_RUN ? cur_rank : 3, haste, slow);
+        s[i] = (CtbSlot){c, (uint8_t)ready, (uint8_t)(u->flags & BTL_UNIT_PARTY), (uint8_t)i};
+    }
+    int k = 0, order[16];
+    if (cur) out[k++] = cur;
+    if (n - k > 16) n = 16 + k;
+    int got = ctb_forecast(s, CTB_UNITS, d, order, n - k);
+    for (int j = 0; j < got; j++) {
+        BtlUnit *u = st[order[j]].unit;
+        if (self && *self < 0 && cur && u == cur) *self = k;
+        out[k++] = u;
+    }
+    return k;
 }
 
 /* ---- the end of a unit's own turn: its statuses lose one turn (FF9's timers less maxAtb / 4, §4) ---- */
@@ -300,6 +344,8 @@ static void end_turn(BtlUnit *u, int rank) {
     }
     cur_write = -1;
     if (u->flags & BTL_UNIT_PARTY) party_turn_ended();
+    BtlUnit *next[1];
+    predicted = port_ctb_forecast(next, 1, NULL, NULL) ? next[0] : NULL, disturbed = 0;
 }
 
 /* ---- Run (rank 1): FF9's escape rolls, as many as holding L1 + R1 for that long makes (docs/ctb.md §6) ---- */
@@ -324,6 +370,9 @@ static void try_run(Battle *b) {
 /* ---- each vsync of the battle's menus, in place of btl_updateAtb ---- */
 static void start_turn(BtlUnit *u) {
     int i = idx(u);
+    if (log_on() && predicted && !disturbed && predicted != u)
+        port_log("ctb: act list predicted unit %d, unit %d took the turn\n", idx(predicted), i);
+    predicted = NULL;
     if (log_on()) {
         if (g_clock.timer.enabled) port_log("ctb: timer %d frames left at vsync %d\n", (int)g_clock.timer.remaining, (int)vsync_no);
         port_log("ctb: turn unit %d (%s) hp %d status %08x |", i, u->flags & BTL_UNIT_PARTY ? "party" : "enemy", u->hp, (unsigned)u->status);
@@ -402,6 +451,8 @@ void port_ctb_update(void) {
         }
     }
     mirror();
+    void port_ctb_preview_log(void);
+    if (log_on()) port_ctb_preview_log();
 }
 
 /* ---- the field countdown timer in a battle (Festival of the Hunt, Alexandria's soldiers, Zorn & Thorn, Tantarian):
