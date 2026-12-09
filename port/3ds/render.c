@@ -4146,6 +4146,7 @@ static void make_button_icon(int k, int w, int h) {
  * (msg_renderText's TEXT_DPAD_*, text_buildDpad): the d-pad is drawn plain, and each arrow over it draws the d-pad again
  * with its arms lit (dpad_at). Start and Select (no glyph) stay as they are. */
 #define ICON_PX 13
+#define ZL_ZR_PX 16
 static int pad_def[5][8], n_pad; /* the d-pad's sprite and its four arrows' (port_dpad_sprites) */
 enum { BIG_PAD = 8, BIG_ARM = 9, BIG_UD = 13, BIG_LR = 14, BIG_N = 15 };
 /* (L, R, ZL and ZR as the font's one set of the four, its rounded ones: U+E052-E055; its other L and R, U+E004-E005,
@@ -4156,6 +4157,8 @@ static int big_made[BIG_N], big_w[BIG_N], big_h[BIG_N];
 static signed char big_has[BIG_N] = {[0 ... BIG_N - 1] = -1}; /* (the font has it) */
 static struct { s16 x, y, w, h; u8 arms; } dpad_at[16]; /* this frame's d-pads, for their arrows */
 static int n_dpad;
+static struct { s16 x, y; u8 arm; } arm_at[16]; /* arrows drawn before their d-pad (the battle's help), for it */
+static int n_arm;
 
 /* the glyph for code point cp: its sheet, its cell's place and its inked extent */
 static int font_glyph_box(int cp, const u8 **tex, int *gx, int *gy, int *x0, int *y0, int *w, int *h, int *sw) {
@@ -4197,8 +4200,10 @@ static int big_glyph(int k) {
         int gx, gy, x0, y0, gw, gh, sw;
         big_has[k] = (signed char)font_glyph_box(big_cp[k], &tex, &gx, &gy, &x0, &y0, &gw, &gh, &sw);
         if (big_has[k]) {
-            const int m = gw > gh ? gw : gh;
-            big_w[k] = (gw * ICON_PX + m / 2) / m, big_h[k] = (gh * ICON_PX + m / 2) / m;
+            /* (ZL and ZR, the widest, ZL_ZR_PX across: their letters, two in a lozenge, read at it, at ICON_PX they
+             * were 9 pixels tall) */
+            const int px = k == 6 || k == 7 ? ZL_ZR_PX : ICON_PX, m = gw > gh ? gw : gh;
+            big_w[k] = (gw * px + m / 2) / m, big_h[k] = (gh * px + m / 2) / m;
         }
     }
     return big_has[k];
@@ -4244,20 +4249,35 @@ static void make_button_big(int k) {
                     shape[ny][nx] = 0, stack[sp++] = ny * 32 + nx;
             }
         }
+        /* a d-pad's lit arms: what the glyph inks that the plain d-pad's doesn't (the arm's square), drawn light whole
+         * in each texel it covers a quarter of (averaged with the dark around it at 13 pixels, the arm was lost: left
+         * and right read alike) */
+        static u8 lit[32][32];
+        memset(lit, 0, sizeof lit);
+        if (k > BIG_PAD) {
+            const u8 *ptex;
+            int pgx, pgy, px0, py0, pw, ph, psw;
+            if (font_glyph_box(big_cp[BIG_PAD], &ptex, &pgx, &pgy, &px0, &py0, &pw, &ph, &psw) && pw == gw && ph == gh)
+                for (int y = 0; y < gh; y++)
+                    for (int x = 0; x < gw; x++) {
+                        const unsigned i = tiled((unsigned)(pgx + px0 + x), (unsigned)(pgy + py0 + y), (unsigned)psw);
+                        lit[y][x] = ink[y][x] >= 8 && (ptex[i >> 1] >> ((i & 1) * 4) & 15) < 8;
+                    }
+        }
         /* each texel by area: the shape's share of it and the ink's; drawn where the shape covers half, light as much
          * as it is inked, dark (the button's face) for the rest */
         const float sx = (float)gw / W, sy = (float)gh / H;
         const unsigned light = 0xE8, dark = 0x30;
         for (int y = 0; y < H; y++)
             for (int x = 0; x < W; x++) {
-                int in = 0, a = 0, n = 0;
+                int in = 0, a = 0, n = 0, on = 0;
                 for (float fy = y * sy + 0.125f * sy; fy < (y + 1) * sy; fy += 0.25f * sy)
                     for (float fx = x * sx + 0.125f * sx; fx < (x + 1) * sx; fx += 0.25f * sx) {
                         const int ix = (int)fx, iy = (int)fy;
-                        in += shape[iy][ix] ? 15 : ink[iy][ix], a += ink[iy][ix], n++;
+                        in += shape[iy][ix] ? 15 : ink[iy][ix], a += ink[iy][ix], on += lit[iy][ix], n++;
                     }
                 if (!n || in * 2 < n * 15) continue;
-                const unsigned l = dark + (light - dark) * (unsigned)a / (unsigned)in;
+                const unsigned l = on * 4 >= n ? light : dark + (light - dark) * (unsigned)a / (unsigned)in;
                 px[tiled((unsigned)x, (unsigned)y, 32)] = l << 24 | l << 16 | l << 8 | 0x80u;
             }
     }
@@ -4279,7 +4299,7 @@ static void button_icons_frame(void) {
     }
     n_btn = n;
     n_pad = port_dpad_sprites(pad_def);
-    n_dpad = 0;
+    n_dpad = n_arm = 0;
 }
 
 /* the 3DS icon a sprite stands for: k (btn_tex), 16 + k (big_tex), -1 if it isn't one */
@@ -4309,12 +4329,19 @@ static void draw_big(const Gp0Mode *m, const Gp0Vtx *v, int x, int y, int w, int
     emit(m, t, 6, x0, y0, x0 + W, y0 + H, &big_tex[k], 2);
 }
 
-/* a d-pad (k BIG_PAD) or an arrow over one (BIG_ARM + 0-3: up, down, left, right); 0 for an arrow over none (the
- * game's arrow sprites drawn alone, if anything does: as they are) */
+/* a d-pad (k BIG_PAD) or an arrow over one (BIG_ARM + 0-3: up, down, left, right), whichever comes first */
 static int draw_dpad(const Gp0Mode *m, const Gp0Vtx *v, int w, int h, int k) {
     if (k == BIG_PAD) {
-        if (n_dpad < 16) dpad_at[n_dpad].x = v->x, dpad_at[n_dpad].y = v->y, dpad_at[n_dpad].w = w, dpad_at[n_dpad].h = h, dpad_at[n_dpad++].arms = 0;
-        draw_big(m, v, v->x, v->y, w, h, BIG_PAD);
+        u8 arms = 0; /* (its arrows already drawn: their arms) */
+        for (int i = 0; i < n_arm; i++)
+            if (arm_at[i].x >= v->x && arm_at[i].x < v->x + w && arm_at[i].y >= v->y && arm_at[i].y < v->y + h) arms |= arm_at[i].arm;
+        if (n_dpad < 16) dpad_at[n_dpad].x = v->x, dpad_at[n_dpad].y = v->y, dpad_at[n_dpad].w = w, dpad_at[n_dpad].h = h, dpad_at[n_dpad++].arms = arms;
+        int g = BIG_PAD;
+        if (arms) {
+            const int one = arms == 1 ? 0 : arms == 2 ? 1 : arms == 4 ? 2 : arms == 8 ? 3 : -1;
+            g = one >= 0 ? BIG_ARM + one : arms == 3 && big_glyph(BIG_UD) ? BIG_UD : arms == 12 && big_glyph(BIG_LR) ? BIG_LR : BIG_PAD;
+        }
+        draw_big(m, v, v->x, v->y, w, h, g);
         return 1;
     }
     const int cx = v->x + w / 2, cy = v->y + h / 2;
@@ -4325,7 +4352,10 @@ static int draw_dpad(const Gp0Mode *m, const Gp0Vtx *v, int w, int h, int k) {
         draw_big(m, v, dpad_at[i].x, dpad_at[i].y, dpad_at[i].w, dpad_at[i].h, g);
         return 1;
     }
-    return 0;
+    /* (no d-pad under it yet: its arm kept for the d-pad drawn after it, the arrow itself not drawn: the game draws its
+     * arrows only on a d-pad, text_buildDpad and msg_renderText's TEXT_DPAD_*) */
+    if (n_arm < 16) arm_at[n_arm].x = (s16)cx, arm_at[n_arm].y = (s16)cy, arm_at[n_arm++].arm = (u8)(1 << (k - BIG_ARM));
+    return 1;
 }
 
 /* A clear of [x0,x1)x[y0,y1) to black the GPU just drew into the mirror: the shadow's pixels there set as a readback

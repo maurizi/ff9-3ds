@@ -211,6 +211,9 @@ src/main/event.c | msg_close(operand0); | if (port_voice_hold_close(operand0)) {
 # The sword fight's diamonds: the face buttons in the 3DS's places (A right, B bottom, from a copy of the text with
 # cross and circle swapped), spread for the larger icons, while the window is drawn (port/game/button_layout.c).
 src/main/msg.c | msg_renderText(w, msgText); | msg_renderText(w, port_msg_text_layout(w, msgText)); port_msg_text_layout_end(); | 1
+# Menu text's icons with room for the renderer's larger ones: a d-pad left-right pair as one d-pad, a gap between
+# icons side by side (port/game/button_layout.c port_text_code).
+src/main/text.c | pkt = text_buildCode(x, y, ot, *str, &w, pkt); | pkt = port_text_code(x, y, ot, str, &w, pkt); | 1
 # A script reading the pad (a held window it closes on Cross): noted for auto advance, as Memoria's B_KEYON
 # (VoicePlayer.scriptRequestedButtonPress; voice_hook.c).
 src_equiv/main/script_text.c | t = msg_getPadPressed(); | t = port_script_pad_pressed(); | 1

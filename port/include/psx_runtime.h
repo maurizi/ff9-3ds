@@ -63,6 +63,7 @@ void port_control_taken(void); /* (event.c's EVT_OP_DISABLE_CONTROL: port/game/f
 int port_voice_hold_close(int window); /* (event.c's EVT_OP_MSG_CLOSE: port/game/voice_hook.c) */
 unsigned char *port_msg_text_layout(void *window, unsigned char *text); /* (msg.c's msg_drawText: port/game/button_layout.c) */
 void port_msg_text_layout_end(void);
+unsigned char *port_text_code(int x, int y, unsigned int *ot, const unsigned char *str, int *w, unsigned char *pkt); /* (text.c's text_buildBlock: button_layout.c) */
 unsigned port_script_pad_pressed(void); /* (script_text.c's EVT_EXPR_PAD_PRESSED: port/game/voice_hook.c) */
 void port_splash_running(int on); /* (around fld_showSplashImage: port/game/field_hud.c) */
 int port_scenario_seed(int ordinary_seed);

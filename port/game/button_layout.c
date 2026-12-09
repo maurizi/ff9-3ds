@@ -136,3 +136,38 @@ void pen_drawSprite(s32 i) {
     pen_drawSprite_game(i);
     pen_move(-dx, -dy);
 }
+
+/* ---- menu text's icons (text_buildBlock's codes: help, the Config screen, name entry, the card game's hints) ----
+ * The renderer's icons are a pixel wider than the game's 12 each way (render.c ICON_PX), and the game's menu text puts
+ * one icon right after another with no gap (x += its width): "L R" ran together, and Config's "Press [left][right]"
+ * was two d-pads run into one. A d-pad pressed left right before one pressed right (or the other way) is drawn as one
+ * d-pad with both arms lit (the 3DS's way to say left and right; TEXT_DPAD_LEFT_RIGHT), across the two's room; any
+ * other icon followed straight away by another has ICON_GAP more after it.
+ * text_buildBlock's call of text_buildCode goes through port_text_code (config/patches.txt), with the code's place in
+ * the text. */
+#define ICON_GAP 2
+static int is_icon_code(unsigned c) {
+    return (c >= TEXT_DPAD && c <= TEXT_DPAD_LEFT_RIGHT) || (c >= TEXT_PAD_BTN && c <= TEXT_PAD_BTN + 7);
+}
+
+u8 *text_buildCode(s32 x, s32 y, u32 *ot, s32 code, s32 *w, u8 *pkt);
+s32 text_getCodeWidth(s32 code);
+u8 *port_text_code(s32 x, s32 y, u32 *ot, const u8 *str, s32 *w, u8 *pkt) {
+    static int skip_width = -1; /* (the second d-pad of a pair, already drawn: only its room) */
+    const unsigned code = str[0], next = str[1] == TEXT_ESC ? str[2] : 0;
+    if (skip_width >= 0) {
+        *w = skip_width, skip_width = -1;
+        return pkt;
+    }
+    if (port_button_icons_larger() &&
+        ((code == TEXT_DPAD_LEFT && next == TEXT_DPAD_RIGHT) || (code == TEXT_DPAD_RIGHT && next == TEXT_DPAD_LEFT))) {
+        const s32 w1 = text_getCodeWidth((s32)code), w2 = text_getCodeWidth((s32)next), one = text_getCodeWidth(TEXT_DPAD_LEFT_RIGHT);
+        s32 dw;
+        pkt = text_buildCode(x + (w1 + w2 - one) / 2, y, ot, TEXT_DPAD_LEFT_RIGHT, &dw, pkt);
+        *w = w1, skip_width = w2;
+        return pkt;
+    }
+    pkt = text_buildCode(x, y, ot, (s32)code, w, pkt);
+    if (port_button_icons_larger() && is_icon_code(code) && is_icon_code(next)) *w += ICON_GAP;
+    return pkt;
+}
