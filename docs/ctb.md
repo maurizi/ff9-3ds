@@ -384,8 +384,12 @@ Taken with the design review (2026-12-09):
   `FF9_CTB_LOG` logs it); RUN; the cards.
 - **The player's path**: a random battle from the disc 1 world map with turns on, to its rewards and back to the map
   (PC host).
-- Not done yet: Haste/Slow/Stop previews seen in play (written, not exercised: the test parties have no Haste), the
-  Old 3DS cost of drawing the strip each frame (Phase 4).
+- Not done yet: Haste/Slow/Stop previews seen in play (written, not exercised: the test parties have no Haste).
+- **Old 3DS** (2026-12-09, the hardware agent, `--quiet`): Sealion and Black Waltz 1 (21), Cross every 30 frames, 3600
+  frames, with the option on and off: both at full speed (median 2006 ms a 120-frame beat, the same one slow beat of
+  2239 at the battle's start in both). The presents take more with turns on in the fight's second half, 700-800 ms a
+  beat against 400-470 (about 2.5 ms a frame): the top screen's UI list the Act List needs each frame. Not yet tried:
+  a heavier fight (summons, several enemies) where that could cost frames.
 
 ## 16. Calibration, and the follow-ups of the review (2026-12-09)
 
