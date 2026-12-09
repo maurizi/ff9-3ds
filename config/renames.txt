@@ -99,3 +99,11 @@ src/main/event evt_init evt_init_game
 src/main/msg msg_init msg_init_game
 # The sword fight's diamonds spread for the larger icons (port/game/button_layout.c).
 src_equiv/main/script_text pen_drawSprite pen_drawSprite_game
+# Turn-based battles (port/game/ctb.c, docs/ctb.md): the option taken at the battle's start, the ATB gate (the
+# battle's own switch, and off for the unit-status update's timers, which count in turns), the status update.
+src/ovl_0b/btlui o0b_btlui_init o0b_btlui_init_game
+src/ovl_0b/btlui o0b_btl_isAtbRunning o0b_btl_isAtbRunning_game
+src/ovl_0b/btl_status o0b_btl_updateUnitStatus o0b_btl_updateUnitStatus_game
+# ... and the Config screen's Battle Style and Battle Speed rows dim while it is on (port/game/config_touch.c).
+src/ovl_34/ovl_34 o34_menuConfig_drawAtbRow o34_menuConfig_drawAtbRow_game
+src/ovl_34/ovl_34 o34_menuConfig_drawBattleSpeedRow o34_menuConfig_drawBattleSpeedRow_game

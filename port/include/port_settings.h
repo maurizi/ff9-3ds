@@ -24,6 +24,8 @@ enum {
                      * program has (port_voice_packs), or 0 */
     SET_VOICESCENES, /* the voice pack's own scenes (its field scripts and text: voice_scenes.c): 1 on */
     SET_VOICEAUTO,  /* a voiced line's box closes once its recording ends (voice_hook.c): 1 on */
+    SET_CTB,        /* battles: 0 the game's Active Time Battle, 1 turns (FFX's CTB: ctb.c, docs/ctb.md); read when a
+                     * battle starts */
     SET_COUNT
 };
 

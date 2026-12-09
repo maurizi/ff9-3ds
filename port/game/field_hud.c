@@ -493,8 +493,13 @@ static const struct { int set; const char *name; int n; const char *choice[5]; }
     {SET_9999, TX("DAMAGE 9999", "GOLPE 9999", "DANNI 9999", "SCHADEN 9999", "DEGATS 9999", "9999\xC0\xDE\xD2\xB0\xBC\xDE"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
     {SET_ASSIST, TX("BATTLE ASSIST", "ASISTENCIA", "ASSISTENZA", "KAMPFHILFE", "ASSISTANCE", "\xB1\xBC\xBD\xC4"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
     {-1, NULL, 0, {NULL}},
+    /* (the battle system: the game's ATB, or turns as in FFX, docs/ctb.md; taken when a battle starts) */
+    {SET_CTB, TX("BATTLES", "COMBATES", "SCONTRI", "K\"AMPFE", "COMBATS", "\xCA\xDE\xC4\xD9"), 2, {TX("ACTIVE", "ACTIVOS", "ATTIVI", "AKTIV", "ACTIFS", "\xB1\xB8\xC3\xA8\xCC\xDE"), TX("TURNS", "TURNOS", "A TURNI", "RUNDEN", "TOURS", "\xC0\xB0\xDD")}},
+    {-1, NULL, 0, {NULL}},
+    {-1, NULL, 0, {NULL}},
+    {-1, NULL, 0, {NULL}},
 };
-static const char *const opt_pages[] = {TX("GAME", "JUEGO", "GIOCO", "SPIEL", "JEU", "\xB9\xDE\xB0\xD1"), TX("SCREEN", "PANTALLA", "SCHERMO", "BILD", "ECRAN", "@\xB6\xDE\xD2\xDD"), TX("SOUND", "SONIDO", "SUONO", "TON", "SON", "\xBB\xB3\xDD\xC4\xDE"), TX("VOICES", "VOCES", "VOCI", "STIMMEN", "VOIX", "\xCE\xDE\xB2\xBD"), TX("BOOSTERS", "AYUDAS", "AIUTI", "HILFEN", "AIDES", "\xCC\xDE\xB0\xBD\xC4")};
+static const char *const opt_pages[] = {TX("GAME", "JUEGO", "GIOCO", "SPIEL", "JEU", "\xB9\xDE\xB0\xD1"), TX("SCREEN", "PANTALLA", "SCHERMO", "BILD", "ECRAN", "@\xB6\xDE\xD2\xDD"), TX("SOUND", "SONIDO", "SUONO", "TON", "SON", "\xBB\xB3\xDD\xC4\xDE"), TX("VOICES", "VOCES", "VOCI", "STIMMEN", "VOIX", "\xCE\xDE\xB2\xBD"), TX("BOOSTERS", "AYUDAS", "AIUTI", "HILFEN", "AIDES", "\xCC\xDE\xB0\xBD\xC4"), TX("BATTLE", "COMBATE", "SCONTRO", "KAMPF", "COMBAT", "\xCA\xDE\xC4\xD9")};
 #define OPT_ROWS 4 /* rows a page (opts[]: a page's four in a row, -1 an empty one) */
 #define OPT_PAGES ((int)(sizeof opt_pages / sizeof opt_pages[0]))
 static void bar_mark(int x, int y, int w, int h) { /* a small bright bar (as the battle screen marks a target) */

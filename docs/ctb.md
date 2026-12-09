@@ -5,7 +5,8 @@ system**: no real time in battle, each unit's next turn set by its Speed and by 
 List that shows the coming turns and how a chosen action moves them, and every time-based rule converted to turns.
 It is not an ATB that pauses (Memoria's "turn-based" speed): there is no gauge and no clock.
 
-Status: **Phase 0 (design)**. Nothing is built. Open questions for review are in §12.
+Status: **Phase 1 done** (the scheduler, statuses, ranks, Run, the option and the Config rows: §13); Phase 2 (scripted
+encounters) next. The decisions taken on the design are in §12.
 
 References: FFX's rules from the fandom pages *Final Fantasy X battle system*, *Rank (Final Fantasy X)*, *Final
 Fantasy X statuses*, *Delay (Final Fantasy X)*, and the FFX-Info CTB notes. FF9's rules from the decomp sources cited
@@ -185,9 +186,8 @@ FF9's escape is holding L1+R1: every 62nd vsync (`BTLUI_ESCAPE_HOLD_FRAMES`) one
   Slots 24 pixels square at 28 wide, 32 at 40: 8 slots down the screen, the current unit's at the top, larger.
 - Party slots are the battle portraits (`BTL_COMMON_PORTRAITS`, the cards' faces). Enemy slots are FFX-style plain
   tiles with the enemy's name shortened and a letter when there are several of a kind (GOBLN A / B), the same letter
-  as on the targeting buttons. Bosses whose Tetra Master card exists use the card picture (`FILE_CARD_IMAGES`, read
-  from the disc at battle start as the Card menu does), where it suits: Ozma, Hades, Tantarian, Ash and a few
-  others; most story bosses (Black Waltzes, Beatrix, Kuja, Necron) have none and keep the tile.
+  as on the targeting buttons. Bosses get the same tiles: Tetra Master card art exists for too few of them (Ozma,
+  Hades, Tantarian, Ash; no Black Waltz, Beatrix, Kuja or Necron) to be worth a second style.
 - **Previews in the strip**: with a command, spell, item or target highlighted, a ghost of the current unit's slot
   shows where it lands; Haste, Slow or Stop on a target moves or removes that target's slots; Dagger's eidolon has
   its own slot.
@@ -271,13 +271,44 @@ the rules:
 3. **HUD**: the Act List strip and previews, the bottom-screen changes, the Config rows dimmed, docs.
 4. **Emulator and hardware passes**, the real player path.
 
-## 12. Open questions
+## 12. Decisions
 
-1. **Doom / Gradual Petrify**: the conversion gives 5 at equal Speed and Spirit (3.6-8.8 over the spread above).
-   Keep that, or a fixed 5 for every unit as FFX does?
-2. **Haste / Slow**: FFX's halve/double (proposed) or FF9's own 2/3 and 3/2?
-3. **Dbl Wht / Dbl Blk**: fixed rank 3 (FFX) or the higher of the two spells' ranks?
-4. **Run** at rank 1 with about a third of a turn's rolls (faithful to FF9's odds per unit of time), or one sure
-   attempt with a different chance?
-5. **The countdown timer** only running during actions (proposed), or not at all in battle?
-6. The **rank table** in §5: anything to move?
+Taken with the design review (2026-12-09):
+1. **Doom / Gradual Petrify**: the conversion of §4 (5 turns at equal Speed and Spirit), not a fixed 5.
+2. **Haste / Slow**: FFX's halve/double.
+3. **Dbl Wht / Dbl Blk**: fixed rank 3.
+4. **Run**: rank 1, about a third of a turn's worth of FF9's flee rolls.
+5. **The countdown timer**: runs only while actions play.
+6. **Ranks**: the table of §5 as it stands; moved by play testing.
+7. **Act List**: no portraits for enemies, bosses included (plain FFX-style tiles).
+
+## 13. Phase 1 as built
+
+- `port/game/ctb_core.c`: the scheduler's arithmetic and the rank table, no game headers; `make test-ctb`
+  (`tests/ctb/ctb_test.c`) checks picks and ties, delays, Haste/Slow, the Speed ratio over 60 turns, ranks, Doom's 5
+  turns for Speed 10-50 and Run's rolls.
+- `port/game/ctb.c`: the game's side. Hooks: `btlui_updateMenu`'s `btl_updateAtb` and `btlui_pollEscape` calls
+  (config/patches.txt); `btlui_init` (the option latched), `btl_isAtbRunning` and `btl_updateUnitStatus` (renames.txt).
+  Nothing else of the game is replaced: Slow landing, revivals, new units and script ATB writes are seen by comparing
+  each unit's statuses and ATB with the last look, each vsync.
+- A turn ends once the unit's command and everything queued after it are done (no current command, nothing runnable in
+  the queue, no menu up). An enemy turn whose script queues nothing for 600 vsyncs ends (logged).
+- Statuses: as §4, with these details. A timed status's timer is lowered by 1 when it lands, so one worth exactly n
+  turns lasts n (FF9's "below 0" would give n + 1). Poison, Venom and Regen tick at most once per turn (Poison at
+  Speed = Spirit would be 1.5 ticks: 1, maxHP/16 a turn); Regen ticks at the end of the turn, with the others. Jump's
+  timer is not a status timer here: her airtime is one turn, and her landing (Spear) is that turn.
+- Run: L1 + R1 (once per press) or the RUN button, during the unit's command menu. A fight that can't be escaped says
+  so and the turn stays.
+- The Config screen: ATB and Battle Speed dim (titles and choices grey; Battle Speed's Slow/Fast words are the
+  game's) and Left/Right/taps leave them, while the option is TURNS.
+- The option: a sixth options page, BATTLE (settings.cfg `battle_turns`), so the others keep their numbers.
+- Verified on the PC host (`FF9_CTB_LOG=1` logs every turn, `FF9_CTB_ADD="UNIT:MASK,..."` adds statuses through
+  `btl_addStatus` when combat starts): `tests/scenarios/ctb_disc1_basic.cfg` and others: turn order against the
+  counters, Doom KO on the 5th turn, Poison, Regen, Haste (delay halved, gone after 4 turns), Slow (counter doubled on
+  landing, delays doubled), Sleep (5 lost turns), Stop (counter frozen, no turns), KO (frozen), Freya's Jump and
+  landing, Run (escapes from 67, "Can't escape!" from 21 and 30), the Masked Man (336) to its scripted end. With the
+  option off, a battle scenario plays through to its rewards as before. In Azahar: the 3DS build's CTB battle.
+- Not done yet: the calibration of §4 (FF9's real turn cycle under ATB); Dagger's Trance eidolon (written, not
+  played); the Act List self-check (with the strip, Phase 3); every script mapping beyond `counter = maxAtb - atb`
+  (Phase 2).
+

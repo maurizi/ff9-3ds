@@ -144,3 +144,10 @@ $(BUILD)/tests/raster_differential: tests/raster/differential.c tests/raster/ref
 	$(CC) -std=gnu17 -O1 -g -fsanitize=address,undefined -Wno-builtin-declaration-mismatch -Iport/include -I$(DECOMP)/include tests/raster/differential.c tests/raster/reference.c port/psx/softgpu.c -o $@
 
 # Disc-free comparison of generic and optimised Thumb/ARM pixel loops on ARM9.
+# Turn-based battles' scheduler (port/game/ctb_core.c, docs/ctb.md).
+.PHONY: test-ctb
+test-ctb: $(BUILD)/tests/ctb_test
+	@$<
+$(BUILD)/tests/ctb_test: tests/ctb/ctb_test.c port/game/ctb_core.c port/game/ctb_core.h
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu17 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined $< port/game/ctb_core.c -o $@

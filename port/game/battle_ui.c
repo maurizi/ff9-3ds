@@ -114,11 +114,16 @@ void port_battle_ui_frame(void) {
             tx >= r_run.x && tx < r_run.x + r_run.w && ty - ctr_ui_oy >= r_run.y && ty - ctr_ui_oy < r_run.y + r_run.h) {
             volatile Unk80104E68 *st = &g_btluiState;
             running = 1;
+            extern int port_ctb_on;
+            void port_ctb_run(void);
+            if (port_ctb_on) port_ctb_run(); /* (turn-based: Run, a command of the turn, ctb.c) */
+            else {
             g_gameState->gameData->ctx.battle->escapeHeld = 1;
             if (st->escapeFrames++ >= 0x3D) {
                 st->escapeFrames = 0;
                 o0b_btl_tryEscape(1);
             } else o0b_btl_tryEscape(0);
+            }
         }
     }
     if (battle && !forced) {

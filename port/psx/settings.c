@@ -12,8 +12,9 @@
 
 static const char *const names[SET_COUNT] = {"depth", "sharp", "voice", "fast", "autosave", "bubbles", "music",
                                              "sound", "movie", "no_encounters", "damage_9999", "assist",
-                                             "turbo_dialogue", "show_fast", "voice_pack", "voice_scenes", "voice_auto"};
-static const int defaults[SET_COUNT] = {1, 0, 100, 0, 0, 1, 100, 100, 100, 0, 0, 0, 0, 0, 1, 1, 1};
+                                             "turbo_dialogue", "show_fast", "voice_pack", "voice_scenes", "voice_auto",
+                                             "battle_turns"};
+static const int defaults[SET_COUNT] = {1, 0, 100, 0, 0, 1, 100, 100, 100, 0, 0, 0, 0, 0, 1, 1, 1, 0};
 static int values[SET_COUNT], loaded, fixed, dirty;
 __attribute__((weak)) int ctr_is_new3ds(void); /* (the 3DS's platform.c; the PC build has every option) */
 /* (the 3DS's voice.c; the PC build's: pack 1 with a test's FF9_VOICE_SCENES, voice_scenes.c) */
