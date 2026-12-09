@@ -5352,7 +5352,21 @@ static void note_hand(int x, int y) {
     }
 }
 
+/* (the texels a texture window really reads, for a run of raw texture coordinates [c0, c1]: the PS1 keeps the bits
+ * outside the window's mask and puts the offset's inside it (GP0 E2). A run longer than the window, or crossing from
+ * one repeat to the next, reads all of it) */
+static void twin_range(int mask, int off, int *c0, int *c1) {
+    if (!mask) return;
+    int low = ~mask & 0xFF, base = off & mask;
+    if (*c1 - *c0 > low || (*c0 & mask) != (*c1 & mask)) *c0 = base, *c1 = base | low;
+    else *c0 = base | (*c0 & low), *c1 = base | (*c1 & low);
+}
 static int ui_reads_cache(const Gp0Mode *m, int u0, int v0, int u1, int v1) {
+    /* (with a texture window, the texels it reads: a window box's edges and fill are drawn as one sprite from 0, 0
+     * tiled through one, and its raw run (across most of the page) was taken for a read of whatever the battle's list
+     * had copied there) */
+    twin_range((int)gp0_state.twin_mask_x, (int)gp0_state.twin_off_x, &u0, &u1);
+    twin_range((int)gp0_state.twin_mask_y, (int)gp0_state.twin_off_y, &v0, &v1);
     int shift = m->depth == 0 ? 2 : m->depth == 1 ? 1 : 0;
     int x0 = m->tx + (u0 >> shift), x1 = m->tx + (u1 >> shift) + 1, y0 = m->ty + v0, y1 = m->ty + v1 + 1;
     for (int i = 0; i < n_ui_cache; i++)
@@ -6253,7 +6267,14 @@ void ctr_present(long frame) {
         submit();
         Gp0State saved = gp0_state;
         ui_mode = 2;
+        /* (the copies a battle's list made into VRAM this frame are its own (psx_ui_copy: what its sprites must not
+         * read from the mirror); the top screen's list makes none. Left in force, they took the top's sprites that
+         * read near them (the Act List's window box's edges and fill) out on the battle's drawn frames: a flicker
+         * every fourth VBlank on the Old 3DS) */
+        const int kept_cache = n_ui_cache;
+        n_ui_cache = 0;
         port_draw_ot_buffer((unsigned *)top_ui_head, top_ui_buf, top_ui_size);
+        n_ui_cache = kept_cache;
         submit();
         ui_mode = 0;
         gp0_state = saved;

@@ -358,11 +358,9 @@ Taken with the design review (2026-12-09):
 
 - **The Act List** (`port/game/ctb_hud.c`), drawn into the top screen's UI list (field_hud.c `top_draw`, battle mode)
   each frame of combat with turns on:
-  - a framed panel 8 pixels in from the top screen's top-right corner, the game's window box (style 2) built in
-    ctb_hud.c (`ff9_box`) from its own corner, edge and fill textures, each edge and the fill laid as repeated tiles:
-    win_drawBox tiles them through a texture window, and in the top screen's list those pieces dropped out on a
-    battle's drawn frames on the Old 3DS, a flicker every fourth VBlank (captured with the agent; the cause in the
-    renderer not found): five rows of 34x34
+  - a framed panel 8 pixels in from the top screen's top-right corner, the game's window box (win_drawBox: on the Old
+    3DS its tiled edges and fill dropped out every fourth VBlank, the renderer's VRAM-copy check leaking from the
+    battle's list into the top screen's and reading a texture-windowed sprite's raw coordinates: fixed in render.c): five rows of 34x34
     pixels from 16 turns ahead, scrolled with L / R alone (repeat as the game's lists; in the command menu or between
     turns, the target window keeps them as ONE / ALL; L + R is Run), back to the top at each turn; the game's scroll
     arrows (UI_SPRITE_SCROLL_UP/DOWN) where turns are hidden;
