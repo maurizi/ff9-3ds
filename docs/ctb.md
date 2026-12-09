@@ -360,14 +360,14 @@ Taken with the design review (2026-12-09):
   each frame of combat with turns on:
   - a framed panel 8 pixels in from the top screen's top-right corner, the game's window box (win_drawBox: on the Old
     3DS its tiled edges and fill dropped out every fourth VBlank, the renderer's VRAM-copy check leaking from the
-    battle's list into the top screen's and reading a texture-windowed sprite's raw coordinates: fixed in render.c): five rows of 34x34
+    battle's list into the top screen's and reading a texture-windowed sprite's raw coordinates: fixed in render.c): five rows of 26x26 (75% of the portraits' size, the play-tester's)
     pixels from 16 turns ahead, scrolled with L / R alone (repeat as the game's lists; in the command menu or between
     turns, the target window keeps them as ONE / ALL; L + R is Run), back to the top at each turn; the game's scroll
     arrows (UI_SPRITE_SCROLL_UP/DOWN) where turns are hidden;
   - `port_ctb_forecast` (ctb.c): the turn now, then the scheduler run forward on copies of the counters, every
     unit's next turn a rank-3 delay (Haste, Slow) after its last; held-back fills counted in once a party member is
     choosing; held, stopped or KO units out;
-  - party rows: the portrait's whole 32x32 face, 1:1 (the card's own HUD image and slot), on dark blue (a band of
+  - party rows: the portrait's whole 32x32 face at 24 pixels, smoothed (the card's own HUD image and slot), on dark blue (a band of
     the face cut off too much: the play-tester's review); enemy rows: the name's first 4 letters, the letter under
     them, in the small font on FFX's red;
   - the preview: in the command menu the highlighted command (its single ability: Attack, Defend, Change...), in a

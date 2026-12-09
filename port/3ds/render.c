@@ -6282,10 +6282,15 @@ void ctr_present(long frame) {
         for (int i = 0; i < n_hud_draw; i++) /* (the images meant for the top: x >= 1000) */
             if (hud_draw[i].x >= 1000)
                 for (int eye = 0; eye < (stereo_on ? 2 : 1); eye++) {
+                    /* (drawn at another size, smoothed: a 32-pixel portrait at 24 lost every fourth row and column) */
+                    const int scaled = hud_draw[i].dw != hud_draw[i].w || hud_draw[i].dh != hud_draw[i].h;
+                    C3D_Tex *t = &hud_img[hud_draw[i].slot].tex;
                     C3D_FrameDrawOn(top_rt[eye]);
-                    screen_quad_scaled(top_rt[eye], &hud_img[hud_draw[i].slot].tex, K_TEX, NO_BLEND, 0xFF808080, 0, 0,
+                    if (scaled) C3D_TexSetFilter(t, GPU_LINEAR, GPU_LINEAR);
+                    screen_quad_scaled(top_rt[eye], t, K_TEX, NO_BLEND, 0xFF808080, 0, 0,
                                        hud_draw[i].w, hud_draw[i].h, hud_draw[i].x - 1000, hud_draw[i].y,
                                        hud_draw[i].dw, hud_draw[i].dh);
+                    if (scaled) C3D_TexSetFilter(t, GPU_NEAREST, GPU_NEAREST);
                 }
     }
     present_bottom(&d, w, h);

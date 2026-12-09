@@ -117,11 +117,12 @@ static int fit_name(BtlUnit *u, u8 *out, int size, int maxw) {
 /* ---- the panel: FFX's Act List, a few turns in a framed column in the top screen's top-right corner, short wide rows
  * (a band of the party member's face; an enemy's name and letter on red); L / R scroll it (in the command menu or
  * between turns: the target window has them as ONE / ALL) ---- */
-enum { ROW_W = 34, ROW_H = 34, ROW_GAP = 2, ROWS = 5, PAD = 8, INSET = 4, AHEAD = 16 };
+enum { ROW_W = 26, ROW_H = 26, FACE = 24, ROW_GAP = 2, ROWS = 5, PAD = 8, INSET = 4, AHEAD = 16 }; /* (75% of the
+ * portraits' 32: the play-tester's size) */
 static int scroll;          /* rows scrolled down from the turn now */
 static BtlUnit *scroll_cur; /* (the turn it was scrolled in: a new turn shows the list from its top) */
 
-/* a party member's row: the portrait's whole 32x32 face, 1:1, the card's own image (its HUD slot and key, battle_ui.c
+/* a party member's row: the portrait's whole 32x32 face at FACE pixels (smoothed: render.c), the card's own image (its HUD slot and key, battle_ui.c
  * draw_cards) */
 static int face_row(BtlUnit *u, int x, int y) {
     int card = port_battle_card_of(u);
@@ -131,7 +132,7 @@ static int face_row(BtlUnit *u, int x, int y) {
     const u8 *e = port_portrait(p), *f = port_portrait_face(p);
     if (!e || !f) return 0;
     ctr_hud_image(4 + card, 0x200u | (u32)p, (const u16 *)e, f, 32, 32);
-    ctr_hud_draw_top(4 + card, x + (ROW_W - 32) / 2, y + (ROW_H - 32) / 2, 32, 32, 32, 32);
+    ctr_hud_draw_top(4 + card, x + (ROW_W - FACE) / 2, y + (ROW_H - FACE) / 2, 32, 32, FACE, FACE);
     rect(x, y, ROW_W, ROW_H, 0x502818); /* (behind it: the row's dark blue) */
     return 1;
 }
@@ -142,11 +143,11 @@ static void row(BtlUnit *u, int x, int y) {
      * on FFX's red; the letter under it) */
     u8 t[24];
     int w = fit_name(u, t, sizeof t, ROW_W - 4);
-    int letter = port_ctb_enemy_letter(u), ty = letter ? y + 3 : y + (ROW_H - 14) / 2;
+    int letter = port_ctb_enemy_letter(u), ty = letter ? y + 1 : y + (ROW_H - 14) / 2;
     text_drawBlock(x + (ROW_W - w) / 2, ty, 1, t, 0);
     if (letter) {
         u8 l[2] = {(u8)letter, 0};
-        ui_drawSmallDigits(x + (ROW_W - 7) / 2 + 1, y + ROW_H - 12, 1, l, TEXT_PAL_YELLOW);
+        ui_drawSmallDigits(x + (ROW_W - 7) / 2 + 1, y + ROW_H - 10, 1, l, TEXT_PAL_YELLOW);
     }
     rect(x, y, ROW_W, ROW_H, 0x1818A0);
 }
