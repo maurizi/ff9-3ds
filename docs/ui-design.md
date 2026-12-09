@@ -129,7 +129,8 @@ with the cursor set and the game's own confirm run. port/game/battle_ui.c.)
   - **Top: the Act List**, as FFX's: a framed column in the top screen's top-right corner (8 pixels in), five
     square rows of the coming turns, L / R scrolling it (in the command menu or between turns; the target window keeps
     them as ONE / ALL) with the game's scroll arrows. Party members by their portrait's whole face at 75% (the cards'), on dark
-    blue, enemies by their name's first four letters and A / B / C under them on FFX's red; the turn now framed white. While a member
+    blue, enemies by their name's first four letters and A / B / C under them on FFX's red; the turn now framed white, FFX's yellow pointer
+    at it from the right; while targeting, a red pointer from the left at every turn of the unit(s) aimed at. While a member
     chooses, the row of their next turn is framed yellow and moves with the command, spell, item or target
     highlighted (its rank; Haste, Slow, Stop on the targets). (First a strip in the 28-pixel margin, then a column
     of large slots over the right edge: the play-tester's review asked for FFX's.)

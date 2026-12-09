@@ -90,6 +90,17 @@ static void rect(int x, int y, int w, int h, u32 bgr) { /* (a solid TILE into th
     addPrim(&g_ot[1], p);
     g_primPtr = (u8 *)(p + 4);
 }
+/* a flat triangle (POLY_F3) pointing right (dir 1) or left (-1) with its tip at (x, y), w wide, 2h + 1 tall */
+static void pointer(int x, int y, int dir, int w, int h, u32 bgr) {
+    u32 *p = (u32 *)g_primPtr;
+    p[0] = 4u << 24;
+    p[1] = 0x20000000u | bgr;
+    p[2] = (u32)(x & 0xFFFF) | (u32)y << 16;
+    p[3] = (u32)((x - dir * w) & 0xFFFF) | (u32)(y - h) << 16;
+    p[4] = (u32)((x - dir * w) & 0xFFFF) | (u32)(y + h) << 16;
+    addPrim(&g_ot[1], p);
+    g_primPtr = (u8 *)(p + 5);
+}
 static void frame(int x, int y, int w, int h, u32 bgr) {
     rect(x - 2, y - 2, w + 4, 2, bgr), rect(x - 2, y + h, w + 4, 2, bgr);
     rect(x - 2, y, 2, h, bgr), rect(x + w, y, 2, h, bgr);
@@ -191,6 +202,11 @@ int port_ctb_strip_top(void) {
         row(list[k], x, y);
         if (k == 0 && cur) frame(x, y, ROW_W, ROW_H, 0xF8F8F8);        /* (the turn now) */
         if (k == self && pvon) frame(x, y, ROW_W, ROW_H, FRAME_RGB);   /* (where its action puts the member's next turn) */
+        /* (FFX's pointers: red from the left at the turns of the unit(s) being targeted, yellow from the right at the
+         * turn now) */
+        if (pvon && g_btlUi->menuState == BTLUI_MENU_TARGET && (pv.targets & list[k]->unitBit))
+            pointer(px - 1, y + ROW_H / 2, 1, 6, 5, 0x2828E8);
+        if (k == 0 && cur) pointer(px + ROW_W + 2 * INSET + 1, y + ROW_H / 2, -1, 6, 5, 0x20D8F8);
     }
     int ph = 6 + shown * (ROW_H + ROW_GAP) - ROW_GAP + 6 + 2 * INSET;
     int blink = ((u32)g_menuFrame >> 4 ^ 1) & 1; /* (the game's lists' arrows, menuConfig_drawScrollArrows) */

@@ -370,6 +370,8 @@ Taken with the design review (2026-12-09):
   - party rows: the portrait's whole 32x32 face at 24 pixels, smoothed (the card's own HUD image and slot), on dark blue (a band of
     the face cut off too much: the play-tester's review); enemy rows: the name's first 4 letters, the letter under
     them, in the small font on FFX's red;
+  - pointers, as FFX's: yellow from the right at the turn now; while targeting, red from the left at each turn of
+    the unit(s) aimed at (the target window's marked units);
   - the preview: in the command menu the highlighted command (its single ability: Attack, Defend, Change...), in a
     list the ability under the cursor, while targeting the chosen one and the units marked; its rank places the
     member's own next slot (framed yellow), and Haste, Slow and Stop on the marked units change theirs. Items rank 2.
