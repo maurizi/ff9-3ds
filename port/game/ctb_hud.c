@@ -95,19 +95,23 @@ static void frame(int x, int y, int w, int h, u32 bgr) {
     rect(x - 2, y, 2, h, bgr), rect(x + w, y, 2, h, bgr);
 }
 
-/* the enemy's name as the small font's capitals: its first n letters (game text: 0x10 A .. 0x29 Z, 0x30 a .. 0x49 z,
- * 0 .. 9 digits; anything else ends it) */
-static void short_name(BtlUnit *u, u8 *out, int n) {
+/* as much of the enemy's name as fits in maxw pixels, measured as the game draws it (text_measure), whole characters
+ * only: a code at or past the font's extCode (or, in JP, the kanji font's codeBase) takes two bytes. Returns its width */
+static int fit_name(BtlUnit *u, u8 *out, int size, int maxw) {
     const u8 *s = o0b_btl_getUnitName(u);
-    int k = 0;
-    for (int i = 0; i < 32 && k < n && s[i] != TEXT_END; i++) {
-        int c = s[i];
-        if (c >= 0x10 && c <= 0x29) out[k++] = (u8)('A' + c - 0x10);
-        else if (c >= 0x30 && c <= 0x49) out[k++] = (u8)('A' + c - 0x30);
-        else if (c <= 9) out[k++] = (u8)('0' + c);
-        else if (k) break;
+    Font *font = g_gameState->gameData->font, *kanji = g_gameState->gameData->kanjiFont;
+    int two = font ? font->extCode >> 8 : 0, two2 = kanji ? kanji->codeBase >> 8 : 0, k = 0, w = 0;
+    out[0] = TEXT_END;
+    while (s[k] < 0xF7) { /* (0xF7 up: control codes, TEXT_END among them) */
+        int len = (two && s[k] >= two) || (two2 && s[k] >= two2) ? 2 : 1;
+        if (k + len + 1 > size || (len == 2 && s[k + 1] == TEXT_END)) break;
+        __builtin_memcpy(out, s, (unsigned)(k + len));
+        out[k + len] = TEXT_END;
+        int nw = text_measure(out).w;
+        if (nw > maxw) { out[k] = TEXT_END; break; }
+        w = nw, k += len;
     }
-    out[k] = 0;
+    return w;
 }
 
 /* ---- the panel: FFX's Act List, a few turns in a framed column in the top screen's top-right corner, short wide rows
@@ -134,16 +138,15 @@ static int face_row(BtlUnit *u, int x, int y) {
 
 static void row(BtlUnit *u, int x, int y) {
     if ((u->flags & BTL_UNIT_PARTY) && face_row(u, x, y)) return;
-    /* (an enemy: its name's first letters in the small font on FFX's red, the letter under them) */
-    u8 t[8];
-    short_name(u, t, 4);
-    int n = 0;
-    while (t[n]) n++;
-    int letter = port_ctb_enemy_letter(u), ty = letter ? y + ROW_H / 2 - 9 : y + (ROW_H - 8) / 2;
-    ui_drawSmallDigits(x + (ROW_W - n * 7) / 2 + 1, ty, 1, t, TEXT_PAL_WHITE);
+    /* (an enemy: as much of its name as fits, in the game's own font and text (any release's: kana and kanji too),
+     * on FFX's red; the letter under it) */
+    u8 t[24];
+    int w = fit_name(u, t, sizeof t, ROW_W - 4);
+    int letter = port_ctb_enemy_letter(u), ty = letter ? y + 3 : y + (ROW_H - 14) / 2;
+    text_drawBlock(x + (ROW_W - w) / 2, ty, 1, t, 0);
     if (letter) {
         u8 l[2] = {(u8)letter, 0};
-        ui_drawSmallDigits(x + (ROW_W - 7) / 2 + 1, ty + 10, 1, l, TEXT_PAL_YELLOW);
+        ui_drawSmallDigits(x + (ROW_W - 7) / 2 + 1, y + ROW_H - 12, 1, l, TEXT_PAL_YELLOW);
     }
     rect(x, y, ROW_W, ROW_H, 0x1818A0);
 }

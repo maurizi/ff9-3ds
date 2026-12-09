@@ -38,6 +38,7 @@ void o0b_btl_calcCmd(BtlUnit *, BtlUnit *, BtlCmd *, s32);
 void o0b_btl_showMessage(u32, ...);
 void o0b_btlui_closeMenu(void);
 
+static int calib_started; static BtlCmd *calib_cmd; /* (the calibration's, below) */
 int port_ctb_on; /* this battle is turn-based (read by the patched btlui_updateMenu) */
 
 #define CTB_RUN 0x100 /* (Run's rank: not one of the game's commands) */
@@ -88,6 +89,7 @@ void o0b_btlui_init(void) {
     cur = NULL;
     run_req = 0;
     started = 0;
+    calib_started = 0, calib_cmd = NULL;
 }
 
 /* ---- the game's ATB gate: with turns it is the battle's own switch (scripted scenes stop it), not the menu's
@@ -189,7 +191,7 @@ static void sync(void) {
          * at exactly n turns' worth lasts n; the Doom/Gradual Petrify number shows turns left) */
         for (int k = 0; k < 16; k++)
             if (added & BTL_STATUS_TIMED & (BTL_STATUS_POISON << k)) u->statusTimers[k] -= 1;
-        if (now & (BTL_STATUS_DOOM | BTL_STATUS_GRADUAL_PETRIFY)) u->countdownStep = (s16)(ctb_turn_time(m) * 10);
+        if (now & (BTL_STATUS_DOOM | BTL_STATUS_GRADUAL_PETRIFY)) u->countdownStep = (s16)(ctb_doom_time(m) * 10);
         st[i].status = now;
         if (u->atb == st[i].mirror) continue;
         if (u == cur) { /* (the turn's own unit: kept for the turn's end; the game's own empty when it acts is not one) */
@@ -284,16 +286,23 @@ int port_ctb_forecast(BtlUnit **out, int n, const CtbPreview *pv, int *self) {
 static void dot(BtlUnit *u, int k, int bit, int32_t t) {
     s16 *timer = &u->dotTimers[k];
     *timer = (s16)(*timer - t);
-    if (*timer > 0) return;
-    s16 rest = *timer;
-    o0b_btl_initDotTimer(u, bit);
-    *timer = (s16)(*timer + rest); /* (FF9's ticks per gauge, at most one a turn: */
-    if (*timer <= 0) *timer = 1;   /* a faster rate ticks every turn) */
-    if (bit == BTL_STATUS_REGEN_BIT) o0b_btl_tickRegen(u);
-    else {
-        o0b_btl_tickPoison(u);
-        if (bit == BTL_STATUS_VENOM_BIT) o0b_btl_tickVenomMp(u);
+    int n = 0, hp = 0, mp = 0;
+    while (*timer <= 0 && n < 8) { /* (FF9's ticks in that time: each one re-arms the timer, its rest kept) */
+        s16 rest = *timer;
+        o0b_btl_initDotTimer(u, bit);
+        *timer = (s16)(*timer + rest);
+        if (u->hp == 0) break;
+        if (bit == BTL_STATUS_REGEN_BIT) o0b_btl_tickRegen(u), hp += u->tickHeal;
+        else {
+            o0b_btl_tickPoison(u), hp += u->tickDamage;
+            if (bit == BTL_STATUS_VENOM_BIT) o0b_btl_tickVenomMp(u), mp += u->tickMpDamage;
+        }
+        n++;
     }
+    if (*timer <= 0) *timer = 1;
+    if (!n) return;
+    if (bit == BTL_STATUS_REGEN_BIT) u->tickHeal = (s16)hp; /* (one popup with the turn's total) */
+    else u->tickDamage = (s16)hp, u->tickMpDamage = (s16)mp;
     o0b_btl_spawnTickPopups(u);
 }
 
@@ -316,7 +325,7 @@ static void status_turn(BtlUnit *u) {
     for (int i = 0; i < 16; i++) {
         u32 bit = BTL_STATUS_POISON << i;
         if (!(u->status & bit & BTL_STATUS_TIMED) || bit == BTL_STATUS_JUMP) continue; /* (Jump's is her airtime: turns, here) */
-        u->statusTimers[i] = (s16)(u->statusTimers[i] - t);
+        u->statusTimers[i] = (s16)(u->statusTimers[i] - (bit & (BTL_STATUS_DOOM | BTL_STATUS_GRADUAL_PETRIFY) ? ctb_doom_time(max_atb(u)) : t));
         if (u->statusTimers[i] >= 0) continue;
         if (bit == BTL_STATUS_GRADUAL_PETRIFY) {
             if (!o0b_btl_isCmdPending(u->koCmd) && o0b_btl_addStatus(u, BTL_STATUS_PETRIFY) != 2) {
@@ -362,7 +371,7 @@ static void try_run(Battle *b) {
         return;
     }
     o0b_btlui_closeMenu();
-    for (int n = ctb_run_rolls(max_atb(cur)); n > 0 && !(b->cmdFlags & BTL_CMDF_ESCAPE); n--)
+    for (int n = ctb_run_rolls(max_atb(cur), BTL_ATB_SPEED_NORMAL, BTLUI_ESCAPE_HOLD_FRAMES); n > 0 && !(b->cmdFlags & BTL_CMDF_ESCAPE); n--)
         o0b_btl_calcCmd(0, 0, 0, BTL_FORMULA_FLEE);
     cur_rank = CTB_RUN;
 }
@@ -464,4 +473,65 @@ int port_ctb_timer_frozen(void) {
     if (!port_ctb_on || g_gameState->mode != GS_MODE_BATTLE) return 0;
     Battle *b = battle();
     return b && b->phase == BTL_PHASE_COMBAT && b->curCmd == NULL;
+}
+
+/* ---- the calibration (docs/ctb.md §4, §16): in a battle with the ATB (the option off) and FF9_CTB_CALIB set, how
+ * many of their own turns the statuses FF9_CTB_ADD lays on the units really last, against what the turn conversion
+ * gives them; each one laid again when it ends, for more samples. Logged: "calib: ..." ---- */
+static struct { u32 status; int32_t predicted[16]; int turns[16]; } calib[CTB_UNITS];
+static int calib_on = -1;
+static u32 calib_mask(int i) {
+    const char *e = getenv("FF9_CTB_ADD");
+    while (e && *e) {
+        char *end;
+        long k = strtol(e, &end, 10);
+        if (*end != ':') break;
+        unsigned long m = strtoul(end + 1, &end, 16);
+        if (k == i) return (u32)m;
+        e = *end == ',' ? end + 1 : end;
+        if (!*end) break;
+    }
+    return 0;
+}
+static void calib_lay(BtlUnit *u, int i, u32 bits) {
+    for (int k = 0; k < 16; k++) {
+        u32 bit = BTL_STATUS_POISON << k;
+        if (!(bits & bit)) continue;
+        o0b_btl_addStatus(u, bit);
+        int32_t q = ctb_fill_time(max_atb(u)); /* (one fill a turn: what the measure is against) */
+        calib[i].predicted[k] = q > 0 ? (u->statusTimers[k] - 1) / q + 1 : 0; /* (the turns ctb.c gives it: -1, below 0) */
+        calib[i].turns[k] = 0;
+    }
+}
+void port_ctb_calib(void) {
+    if (calib_on < 0) calib_on = getenv("FF9_CTB_CALIB") != NULL;
+    Battle *b = battle();
+    if (!calib_on || b->phase != BTL_PHASE_COMBAT) return;
+    if (!calib_started) {
+        calib_started = 1;
+        for (BtlUnit *u = b->unitList; u; u = u->next) {
+            int i = idx(u);
+            if (i < 0 || i >= CTB_UNITS) continue;
+            calib[i].status = calib_mask(i) & BTL_STATUS_TIMED;
+            calib_lay(u, i, calib[i].status);
+        }
+    }
+    BtlCmd *c = b->curCmd; /* (a unit's own command starting: one of its turns) */
+    if (c && c != calib_cmd && c->caster && c->cmdNo < BTL_CMD_TABLE_COUNT) {
+        int i = idx(c->caster);
+        if (i >= 0 && i < CTB_UNITS)
+            for (int k = 0; k < 16; k++) calib[i].turns[k]++;
+    }
+    calib_cmd = c;
+    for (BtlUnit *u = b->unitList; u; u = u->next) {
+        int i = idx(u);
+        if (i < 0 || i >= CTB_UNITS || u->hp == 0) continue;
+        for (int k = 0; k < 16; k++) {
+            u32 bit = BTL_STATUS_POISON << k;
+            if (!(calib[i].status & bit) || (u->status & bit)) continue;
+            port_log("calib: unit %d status bit %d lasted %d turns (CTB: %d) speed %d spirit %d\n", i, 16 + k,
+                     calib[i].turns[k], (int)calib[i].predicted[k], u->speed, u->spirit);
+            calib_lay(u, i, bit);
+        }
+    }
 }

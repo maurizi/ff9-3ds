@@ -41,8 +41,9 @@ int ctb_forecast(const CtbSlot *s, int n, const int32_t *delay, int *out, int co
     return k;
 }
 
-int ctb_run_rolls(int32_t maxAtb) {
-    int r = (int)(maxAtb / 3 / (10 * 62));
+int ctb_run_rolls(int32_t maxAtb, int atbSpeed, int holdFrames) {
+    int per = atbSpeed * (holdFrames + 1);
+    int r = per > 0 ? (int)(maxAtb / 3 / per) : 1;
     return r > 0 ? r : 1;
 }
 

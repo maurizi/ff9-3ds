@@ -417,11 +417,11 @@ Done: `SquareRoot0_table` in symbols.psyq.*.txt (decomp 924c1eca), and the port 
 
 ### R42 (2026-12-08). Battle scripts' shared variables, and the switch targets the tools don't follow
 For the turn-based option (docs/ctb.md, docs/ctb-script-audit.md) the port maps every battle script's ATB use onto
-turns. Asked, for the scripts the audit lists:
-- what the shared script variable read as `vd4_c8` in `tools/evtscript` terms is (reference byte 0xD4, index
-  0xC8): Wyerd 23/24 test `vd4_c8 & 7` == 3 or 4 every frame to decide back-to-back turns, Mistodon 114/115/914/915
-  tests bit 3 at the start; nothing in the battle scripts writes it. Likewise `vd4_c7` bit 3 (Hades 191's intro)
-  and `sys40` bits 3/4 (`EVT_SYSVAR` 40, read by most scripts before they start: likely the entrance being done);
+turns. Answered by the port since (2026-12-09): `vd4_c8` is global variable 0xC8, written only by Wyerd's own
+encounters 23/24: a count of Wyerd battles (each one's init steps it 0 -> 1 -> 2 -> 3, 4 -> 5; at 3 and 4 its turns
+use abilities 4 then 5); `vd4_c7` is `EVT_GB_BATTLE_AI_FLAGS`; `sys40` is `BTL_GETVAR_LOAD_FLAGS`. Still asked:
+- a name for global 0xC8 (`EVT_GB_WYERD_COUNT` or the like, with the above as evidence) and for Mistodon's use of its
+  bit 3;
 - `evtdis.py` following op 0x0B / 0x0D jump tables, so the states of Prison Cage 301/302, Ozma 57/211 and
   Kraken 934 can be read without hand-decoding;
 - the bytes Mimic 45/51's counter function has at 0x12a-0x13a (decode as MOVE_XZ and garbage: probably a battle op

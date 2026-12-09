@@ -229,5 +229,5 @@ src/ovl_0b/btl_cmd.c | btl_applyCalcResult(&calc); | btl_applyCalcResult(&calc);
 # Turn-based battles (port/game/ctb.c): the turn scheduler in place of the ATB's fill, and no L1 + R1 escape poll
 # (Run is a command there). With the option off, the game's own.
 src/ovl_0b/btlui.c | btlui_pollEscape(); | { extern int port_ctb_on; if (!port_ctb_on) btlui_pollEscape(); } | 1
-src/ovl_0b/btlui.c | btl_updateAtb(); | { extern int port_ctb_on; void port_ctb_update(void); if (port_ctb_on) port_ctb_update(); else btl_updateAtb(); } | 1
+src/ovl_0b/btlui.c | btl_updateAtb(); | { extern int port_ctb_on; void port_ctb_update(void), port_ctb_calib(void); if (port_ctb_on) port_ctb_update(); else { port_ctb_calib(); btl_updateAtb(); } } | 1
 src/ovl_34/ovl_34.c | menuConfig_setOption(dir); | { int port_config_row_locked(void); if (!port_config_row_locked()) menuConfig_setOption(dir); } | 1

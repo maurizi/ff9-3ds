@@ -27,12 +27,20 @@ int ctb_rank(int cmdNo, int subNo);
  * Returns how many were found. The slots are not changed. */
 int ctb_forecast(const CtbSlot *s, int n, const int32_t *delay, int *out, int count);
 
-/* the units' ticks of a turn-counted timer: FF9's timers lose maxAtb / 4 in one gauge's fill (docs/ctb.md §4) */
-static inline int32_t ctb_turn_time(int32_t maxAtb) { return maxAtb / 4; }
+/* what a unit's own turn takes off its status timers (docs/ctb.md §4, §16). FF9's timers lose maxAtb / 4 in one
+ * gauge's fill, but a turn in play is longer than the fill (the menu, the queue, the actions: the timers run on
+ * through them): measured under the ATB at a normal player's pace, statuses last 0.47 of the turns one fill a turn
+ * gives, so a turn is two fills' worth (CTB_TURN_FILLS). Doom and Gradual Petrify keep one fill a turn: their count
+ * is FFX's 5 at equal Speed and Spirit (the review's choice), not FF9's 2-3. */
+#define CTB_TURN_FILLS 2
+static inline int32_t ctb_fill_time(int32_t maxAtb) { return maxAtb / 4; }
+static inline int32_t ctb_turn_time(int32_t maxAtb) { return CTB_TURN_FILLS * (maxAtb / 4); }
+static inline int32_t ctb_doom_time(int32_t maxAtb) { return maxAtb / 4; }
 
 /* Run's rolls of FF9's escape chance: as many as the L1+R1 hold would have made in a rank-1 delay at the normal
- * battle speed (one roll every 62 vsyncs, atbSpeed 10). At least one. */
-int ctb_run_rolls(int32_t maxAtb);
+ * battle speed (one roll every hold + 1 vsyncs, the gauge filling atbSpeed a vsync: the release's own constants,
+ * BTL_ATB_SPEED_NORMAL and BTLUI_ESCAPE_HOLD_FRAMES; the port runs every release's at 60 Hz, PAL_TV 0). At least one. */
+int ctb_run_rolls(int32_t maxAtb, int atbSpeed, int holdFrames);
 
 /* what the action highlighted in a menu would do (the Act List's preview, ctb.c port_ctb_forecast) */
 enum { CTB_PV_NONE, CTB_PV_HASTE, CTB_PV_SLOW, CTB_PV_STOP };

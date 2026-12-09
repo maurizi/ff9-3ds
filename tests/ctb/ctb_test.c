@@ -55,13 +55,20 @@ int main(void) {
 
     /* statuses in turns (§4): Doom at Speed = Spirit is 5 turns: FF9's timer (60 - Spr) * 8 * 25 by maxAtb / 4 */
     for (int sp = 10; sp <= 50; sp += 5) {
-        int32_t timer = (60 - sp) * 8 * 25 - 1, q = ctb_turn_time(max_atb(sp)), turns = 0; /* (- 1: ctb.c's landing) */
+        int32_t timer = (60 - sp) * 8 * 25 - 1, q = ctb_doom_time(max_atb(sp)), turns = 0; /* (- 1: ctb.c's landing) */
         while (timer >= 0) timer -= q, turns++;
         CHECK(turns == 5);
     }
+    /* other statuses: two fills a turn (the calibration): Poison at Speed = Spirit = 25 lasts 3 turns, not 6 */
+    {
+        int32_t timer = (60 - 25) * 8 * 30 - 1, q = ctb_turn_time(max_atb(25)), turns = 0;
+        while (timer >= 0) timer -= q, turns++;
+        CHECK(turns == 3);
+    }
     /* Run: about three of FF9's rolls at Speed 25, never none */
-    CHECK(ctb_run_rolls(max_atb(25)) == 3);
-    CHECK(ctb_run_rolls(1) == 1);
+    CHECK(ctb_run_rolls(max_atb(25), 10, 0x3D) == 3);
+    CHECK(ctb_run_rolls(1, 10, 0x3D) == 1);
+    CHECK(ctb_run_rolls(max_atb(25), 0, 0) == 1);
 
     if (fails) return 1;
     printf("ctb: ok\n");

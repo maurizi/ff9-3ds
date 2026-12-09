@@ -118,15 +118,18 @@ party, most enemies within a few points), 4-6 for a typical spread. The count ov
 one on each of the victim's turns. FF9's 10-to-1 count was in tenths of the timer, not turns.
 
 The **real FF9 turn cycle** is longer than a gauge's fill: the gauge waits while the menu is open (Active mode), the
-command waits in the queue and the animation plays, and status timers run all the while. So FF9's statuses last
-fewer turns in play than the table says. Phase 1 measures it on the PC host (statuses' life in turns under ATB in
-a few fights) and, if it matters, the per-turn decrement takes a factor for it.
+command waits in the queue and the animation plays, and status timers run all the while. Measured (§16): under the ATB
+statuses last 0.47 of the turns one fill a turn gives, at a normal player's pace. So **a turn takes two fills' worth
+off the timers** (`CTB_TURN_FILLS`), and the table above halves: Poison, Regen, Haste, Protect about 3 turns at equal
+Speed and Spirit. **Doom and Gradual Petrify keep one fill a turn**: their count stays FFX's 5 (the design review's
+choice; FF9's own in play would be 2-3).
 
 **Damage and healing over time** (`btl_initDotTimer`, btl_status.c:718): the same rule, the tick timers lose
 `maxAtb / 4` per turn and each time one runs out FF9's tick happens (maxHP/16; Venom also maxMP/16). Poison
 and Venom at the end of the victim's turn, Regen at its start. In ticks per turn: Poison `(60 - Spd) / Spr`
-(1.4 at 25/25: about 9% of max HP a turn), Venom half that, Regen `(60 - Spd) / (60 - Spr)` (1 at equal stats).
-FF9's poison stays much milder than FFX's 25%.
+(1.4 at 25/25: about 9% of max HP a turn), Venom half that, Regen `(60 - Spd) / (60 - Spr)` (1 at equal stats);
+doubled by the calibration (two fills a turn). All of a turn's ticks happen, shown as one number. FF9's poison stays
+milder than FFX's 25%.
 
 The other statuses:
 - **Sleep, Freeze**: the turn comes and is lost (rank-3 delay); a physical hit wakes / shatters as in FF9.
@@ -177,7 +180,9 @@ FF9's escape is holding L1+R1: every 62nd vsync (`BTLUI_ESCAPE_HOLD_FRAMES`) one
   Speed 25 (~33% between equal levels), 4 at Speed 15. Fights that can't be escaped say so as before
   (`btl_tryEscape`).
 - Zidane's Skill Flee stays the sure escape it is, at rank 2.
-- PAL counts its own way (50 Hz, normal `atbSpeed` 12); the rolls are computed from the version's own constants.
+- The rolls come from the release's own constants (`BTL_ATB_SPEED_NORMAL`, `BTLUI_ESCAPE_HOLD_FRAMES`). Every
+  release runs at 60 Hz in the port (`PAL_TV 0`: PAL's 50 Hz clocks and ATB steps are the decomp's `#if PAL_TV`), so
+  PAL's are NTSC's.
 
 ## 7. Battle HUD
 
@@ -295,8 +300,8 @@ Taken with the design review (2026-12-09):
 - A turn ends once the unit's command and everything queued after it are done (no current command, nothing runnable in
   the queue, no menu up). An enemy turn whose script queues nothing for 600 vsyncs ends (logged).
 - Statuses: as §4, with these details. A timed status's timer is lowered by 1 when it lands, so one worth exactly n
-  turns lasts n (FF9's "below 0" would give n + 1). Poison, Venom and Regen tick at most once per turn (Poison at
-  Speed = Spirit would be 1.5 ticks: 1, maxHP/16 a turn); Regen ticks at the end of the turn, with the others. Jump's
+  turns lasts n (FF9's "below 0" would give n + 1). Poison, Venom and Regen tick as often as their timers run out in the
+  turn's time (all of a turn's ticks at its end, one number shown with their total); Regen ticks at the end too. Jump's
   timer is not a status timer here: her airtime is one turn, and her landing (Spear) is that turn.
 - Run: L1 + R1 (once per press) or the RUN button, during the unit's command menu. A fight that can't be escaped says
   so and the turn stays.
@@ -387,4 +392,23 @@ Taken with the design review (2026-12-09):
   (PC host).
 - Not done yet: Haste/Slow/Stop previews seen in play (written, not exercised: the test parties have no Haste), the
   Old 3DS cost of drawing the strip each frame (Phase 4).
+
+## 16. Calibration, and the follow-ups of the review (2026-12-09)
+
+- **Statuses against real ATB play.** With the option off and `FF9_CTB_CALIB=1`, ctb.c counts each unit's own turns
+  while the statuses `FF9_CTB_ADD` lays on it last, laying each again when it ends; logged against the turns one gauge
+  fill a turn would give. Sealion and Black Waltz 1 (21), the party Defending (`cast=4,179`), Active mode, Cross every
+  30 / 90 / 180 frames (a quick, normal, slow player), 40 000 frames, 78 samples each: Poison, Regen, Haste, Slow,
+  Float, Shell, Protect, Reflect lasted **0.49 / 0.47 / 0.36** of those turns. So a turn takes two fills off the
+  timers (`CTB_TURN_FILLS`, ctb_core.h) and the damage-over-time ticks of that time; Doom and Gradual Petrify keep one
+  (5 turns, the review's choice). Under the option, checked: Doom KO at the 5th turn, Haste and Regen 2 turns where
+  they had 4, Poison several ticks a turn.
+- **Japanese**: the Act List's enemy rows show as much of the name as fits, drawn and measured by the game's own text
+  code (`fit_name`: whole characters, two-byte codes from the font's `extCode` and the kanji font's `codeBase`), any
+  release's: トンベ (トンベリ) A / B / C, in the JP build in Azahar.
+- **PAL**: the port runs every release at 60 Hz with the decomp's `PAL_TV 0` (Makefile `VERSION_DEFS`): PAL's 50 Hz
+  clocks and ATB steps are NTSC's there. Run's rolls take the release's own `BTL_ATB_SPEED_NORMAL` and
+  `BTLUI_ESCAPE_HOLD_FRAMES`.
+- **Decomp**: R42 updated with what the port found (Wyerd's count, `EVT_GB_BATTLE_AI_FLAGS`, `BTL_GETVAR_LOAD_FLAGS`);
+  R42 and F42 handed to a decomp session.
 
