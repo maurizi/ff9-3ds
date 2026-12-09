@@ -95,6 +95,66 @@ static void frame(int x, int y, int w, int h, u32 bgr) {
     rect(x - 2, y, 2, h, bgr), rect(x + w, y, 2, h, bgr);
 }
 
+/* ---- the game's window box (win_drawBox style 2: win_buildBorder's corners and edges, win_buildFill's fill), its
+ * own textures, palettes and colours, with each edge and the fill laid as repeated copies of their small textures
+ * instead of one sprite tiled through a texture window. In the top screen's UI list on a battle's drawn frames, the
+ * tiled pieces were left out on the Old 3DS: the box flickered every fourth VBlank (captured with the agent). ---- */
+#define PK_MAX 160
+static u32 *pk[PK_MAX];
+static int npk;
+static u32 *pk_new(int words) { /* (a packet of words data words, kept in drawing order) */
+    u32 *p = (u32 *)g_primPtr;
+    p[0] = (u32)words << 24;
+    g_primPtr = (u8 *)(p + 1 + words);
+    if (npk < PK_MAX) pk[npk++] = p;
+    return p;
+}
+static void pk_mode(u32 tpage) {
+    u32 *p = pk_new(2);
+    p[1] = get_mode(1, 1, tpage), p[2] = get_tw(&g_noTexWindow);
+}
+static void pk_tiles(int x, int y, int w, int h, int u, int v, int tw, int th, u32 rgbc, u32 clut) {
+    if (tw <= 0 || th <= 0) return;
+    for (int ty = 0; ty < h; ty += th)
+        for (int tx = 0; tx < w; tx += tw) {
+            u32 *p = pk_new(4);
+            p[1] = rgbc;
+            p[2] = (u32)((x + tx) & 0xFFFF) | (u32)(y + ty) << 16;
+            p[3] = (u32)u | (u32)v << 8 | clut << 16;
+            p[4] = (u32)(w - tx < tw ? w - tx : tw) | (u32)(h - ty < th ? h - ty : th) << 16;
+        }
+}
+static void ff9_box(const RECT *r, int otz) {
+    const int pal = CONFIG_WINDOW_COLOR(), style = 0, flag = 1;
+    npk = 0;
+    /* the fill, inside the border (win_drawBoxEx: 4 in) */
+    u32 fclut = win_getClut(g_winFillSprite.clut, pal);
+    pk_mode(g_winFillSprite.tpage);
+    pk_tiles(r->x + 4, r->y + 4, r->w - 8, r->h - 8, g_winFillSprite.u, g_winFillSprite.v, g_winFillSprite.w,
+             g_winFillSprite.h, GPU_RGBC(GPU_SPRT, GPU_RGB_NEUTRAL), fclut);
+    /* the border: its edges (bottom and top, left and right), then its corners over them */
+    u32 bclut = win_getClut(g_uiSprites[g_winCornerSprites[style][0]].uvclut >> 16, pal);
+    const SpriteDef *e = &g_uiSprites[g_winVEdgeSprites[style][1]];
+    pk_mode(e->tpage);
+    for (int i = 0; i < 2; i++) {
+        const SpriteDef *h = &g_uiSprites[g_winHEdgeSprites[style][i]];
+        pk_tiles(r->x + 8, i ? r->y : r->y + r->h - 8, r->w - 16, 8, h->uvclut & 0xFF, h->uvclut >> 8 & 0xFF, h->w, 8,
+                 g_winEdgeRgbc[flag], bclut);
+        const SpriteDef *v = &g_uiSprites[g_winVEdgeSprites[style][i]];
+        pk_tiles(i ? r->x + r->w - 8 : r->x, r->y + 8, 8, r->h - 16, v->uvclut & 0xFF, v->uvclut >> 8 & 0xFF, 8, v->h,
+                 g_winEdgeRgbc[flag], bclut);
+    }
+    for (int i = 0; i < 4; i++) {
+        const SpriteDef *c = &g_uiSprites[g_winCornerSprites[style][i]];
+        u32 *p = pk_new(3);
+        p[1] = g_winCornerRgbc[flag];
+        p[2] = (u32)((r->x + (i & 1) * (r->w - 8)) & 0xFFFF) | (u32)(r->y + (i >> 1) * (r->h - 8)) << 16;
+        p[3] = (c->uvclut & 0xFFFF) | bclut << 16;
+    }
+    /* (linked last to first: an ordering table's entry draws what was added to it last first) */
+    for (int i = npk - 1; i >= 0; i--) addPrim(&g_ot[otz], pk[i]);
+}
+
 /* as much of the enemy's name as fits in maxw pixels, measured as the game draws it (text_measure), whole characters
  * only: a code at or past the font's extCode (or, in JP, the kanji font's codeBase) takes two bytes. Returns its width */
 static int fit_name(BtlUnit *u, u8 *out, int size, int maxw) {
@@ -195,15 +255,8 @@ int port_ctb_strip_top(void) {
     int blink = ((u32)g_menuFrame >> 4 ^ 1) & 1; /* (the game's lists' arrows, menuConfig_drawScrollArrows) */
     ui_drawSprite(px + (ROW_W + 2 * INSET) / 2 - 4, py + 1, 1, UI_SPRITE_SCROLL_UP, scroll ? blink : 1);
     ui_drawSprite(px + (ROW_W + 2 * INSET) / 2 - 4, py + ph - 8, 1, UI_SPRITE_SCROLL_DOWN, scroll + shown < n ? blink : 1);
-    /* (the panel's frame and background from plain rectangles, as its rows: the game's window box (win_drawBox) tiles
-     * its sides and fill through a texture window, and in the top screen's list on a battle's drawn frames those
-     * pieces were left out: the frame flickered every fourth VBlank on the console) */
-    const int pw = ROW_W + 2 * INSET;
-    rect(px, py, pw, 2, 0xB8B0A8), rect(px, py + ph - 2, pw, 2, 0xB8B0A8);
-    rect(px, py + 2, 2, ph - 4, 0xB8B0A8), rect(px + pw - 2, py + 2, 2, ph - 4, 0xB8B0A8);
-    rect(px + 2, py + 2, pw - 4, 1, 0x403830), rect(px + 2, py + ph - 3, pw - 4, 1, 0x403830);
-    rect(px + 2, py + 3, 1, ph - 6, 0x403830), rect(px + pw - 3, py + 3, 1, ph - 6, 0x403830);
-    rect(px + 3, py + 3, pw - 6, ph - 6, 0x382418);
+    RECT r = {(s16)px, (s16)py, (s16)(ROW_W + 2 * INSET), (s16)ph};
+    ff9_box(&r, 2);
     return 1;
 }
 
