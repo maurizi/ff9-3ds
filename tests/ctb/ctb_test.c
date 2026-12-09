@@ -53,18 +53,18 @@ int main(void) {
     CHECK(ctb_rank(0x2F, 0x05) == 3); /* an enemy's */
     CHECK(ctb_rank(0x19, 0x65) == 2); /* Skill: Flee */
 
-    /* statuses in turns (§4): Doom at Speed = Spirit is 5 turns: FF9's timer (60 - Spr) * 8 * 25 by maxAtb / 4 */
-    for (int sp = 10; sp <= 50; sp += 5) {
-        int32_t timer = (60 - sp) * 8 * 25 - 1, q = ctb_doom_time(max_atb(sp)), turns = 0; /* (- 1: ctb.c's landing) */
-        while (timer >= 0) timer -= q, turns++;
-        CHECK(turns == 5);
-    }
-    /* other statuses: two fills a turn (the calibration): Poison at Speed = Spirit = 25 lasts 3 turns, not 6 */
-    {
-        int32_t timer = (60 - 25) * 8 * 30 - 1, q = ctb_turn_time(max_atb(25)), turns = 0;
-        while (timer >= 0) timer -= q, turns++;
-        CHECK(turns == 3);
-    }
+    /* statuses in whole turns (§4): FF9's timer by one fill a turn, rounded. Doom (scale 25, (60 - Spr) * 8) is
+     * exactly 5 at Speed = Spirit, whatever both are; other stats give other whole numbers */
+    for (int sp = 10; sp <= 50; sp += 5) CHECK(ctb_turns((60 - sp) * 8 * 25, max_atb(sp), 27) == 5);
+    CHECK(ctb_turns((60 - 15) * 8 * 25, max_atb(25), 27) == 6);  /* (Spirit 15, Speed 25: 6.4) */
+    CHECK(ctb_turns((60 - 35) * 8 * 25, max_atb(25), 27) == 4);  /* (Spirit 35: 3.6) */
+    CHECK(ctb_turns(25 * 8 * 40, max_atb(25), 19) == 6);         /* (Haste, Spirit 25: 5.7) */
+    CHECK(ctb_turns(1, max_atb(25), 21) == 1);                   /* (never none) */
+    /* Poison once a turn: FF9's ticks of maxHP / 16 (every 10 * Spirit * 4 of the timer) in a fill: 8.75% at 25/25 */
+    CHECK(ctb_dot(1600, max_atb(25), 10, 25 * 4, 16) == 140);
+    CHECK(ctb_dot(1600, max_atb(25), 10, (60 - 25) * 4, 18) == 100); /* (Regen at 25/25: one tick, 1/16) */
+    CHECK(ctb_dot(0, max_atb(25), 10, 100, 16) == 0);
+    CHECK(ctb_dot(5, max_atb(25), 10, 100, 16) == 1);            /* (at least 1) */
     /* Run: about three of FF9's rolls at Speed 25, never none */
     CHECK(ctb_run_rolls(max_atb(25), 10, 0x3D) == 3);
     CHECK(ctb_run_rolls(1, 10, 0x3D) == 1);

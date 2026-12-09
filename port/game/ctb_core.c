@@ -41,6 +41,50 @@ int ctb_forecast(const CtbSlot *s, int n, const int32_t *delay, int *out, int co
     return k;
 }
 
+/* ---- balance (docs/ctb.md §4): every status's duration and the per-turn amounts, as a fraction of FF9's rates in
+ * turns. 1/1 is FF9's own. Change these to rebalance for turns. ---- */
+static const struct { uint8_t num, den; } duration_scale[32] = {
+    [16] = {1, 1}, /* Poison */
+    [17] = {1, 1}, /* Sleep */
+    [18] = {1, 1}, /* Regen */
+    [19] = {1, 1}, /* Haste */
+    [20] = {1, 1}, /* Slow */
+    [21] = {1, 1}, /* Float */
+    [22] = {1, 1}, /* Shell */
+    [23] = {1, 1}, /* Protect */
+    [24] = {1, 1}, /* Heat */
+    [25] = {1, 1}, /* Freeze */
+    [26] = {1, 1}, /* Vanish */
+    [27] = {1, 1}, /* Doom */
+    [29] = {1, 1}, /* Reflect */
+    [30] = {1, 1}, /* Jump (her airtime) */
+    [31] = {1, 1}, /* Gradual Petrify */
+};
+static const struct { uint8_t num, den; } dot_scale[32] = {
+    [1] = {1, 1},  /* Venom, HP and MP */
+    [16] = {1, 1}, /* Poison */
+    [18] = {1, 1}, /* Regen */
+};
+
+int ctb_turns(int32_t timer, int32_t maxAtb, int bit) {
+    int32_t fill = ctb_fill_time(maxAtb);
+    int num = 1, den = 1;
+    if (bit >= 0 && bit < 32 && duration_scale[bit].den) num = duration_scale[bit].num, den = duration_scale[bit].den;
+    if (fill <= 0 || timer <= 0) return 1;
+    int64_t t = (int64_t)timer * num * 2 / ((int64_t)fill * den); /* (twice: rounded to the nearer whole turn) */
+    int n = (int)((t + 1) / 2);
+    return n > 0 ? n : 1;
+}
+
+int ctb_dot(int max, int32_t maxAtb, int tickScale, int base, int bit) {
+    if (max <= 0) return 0;
+    int num = 1, den = 1;
+    if (bit >= 0 && bit < 32 && dot_scale[bit].den) num = dot_scale[bit].num, den = dot_scale[bit].den;
+    int64_t per = (int64_t)16 * (tickScale > 0 ? tickScale : 1) * (base > 0 ? base : 1) * den;
+    int64_t v = ((int64_t)max * ctb_fill_time(maxAtb) * num + per / 2) / per;
+    return v > 0 ? (int)v : 1;
+}
+
 int ctb_run_rolls(int32_t maxAtb, int atbSpeed, int holdFrames) {
     int per = atbSpeed * (holdFrames + 1);
     int r = per > 0 ? (int)(maxAtb / 3 / per) : 1;

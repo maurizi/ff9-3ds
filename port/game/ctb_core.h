@@ -27,15 +27,16 @@ int ctb_rank(int cmdNo, int subNo);
  * Returns how many were found. The slots are not changed. */
 int ctb_forecast(const CtbSlot *s, int n, const int32_t *delay, int *out, int count);
 
-/* what a unit's own turn takes off its status timers (docs/ctb.md §4, §16). FF9's timers lose maxAtb / 4 in one
- * gauge's fill, but a turn in play is longer than the fill (the menu, the queue, the actions: the timers run on
- * through them): measured under the ATB at a normal player's pace, statuses last 0.47 of the turns one fill a turn
- * gives, so a turn is two fills' worth (CTB_TURN_FILLS). Doom and Gradual Petrify keep one fill a turn: their count
- * is FFX's 5 at equal Speed and Spirit (the review's choice), not FF9's 2-3. */
-#define CTB_TURN_FILLS 2
+/* Statuses in turns (docs/ctb.md §4). FF9 counts a status's timer down by the gauge's step, so one gauge's fill takes
+ * maxAtb / 4 off it (ctb_fill_time): a status lasts timer / fill of its unit's turns, from FF9's own timer (its scale,
+ * the unit's Spirit and Speed). Here that is made a whole number when the status lands (ctb_turns: rounded, at least
+ * one) and goes down by exactly one at the end of each of the unit's own turns. */
 static inline int32_t ctb_fill_time(int32_t maxAtb) { return maxAtb / 4; }
-static inline int32_t ctb_turn_time(int32_t maxAtb) { return CTB_TURN_FILLS * (maxAtb / 4); }
-static inline int32_t ctb_doom_time(int32_t maxAtb) { return maxAtb / 4; }
+/* the turns a timer of FF9's lasts, times the status's balance scale (bit: 16-31, BTL_STATUS_*) */
+int ctb_turns(int32_t timer, int32_t maxAtb, int bit);
+/* Poison, Venom and Regen once a turn: what FF9's ticks (max / 16 each, every tickScale * base of the timer) take or
+ * give in one turn's fill, times the balance scale (bit 1 Venom, 16 Poison, 18 Regen); at least 1 */
+int ctb_dot(int max, int32_t maxAtb, int tickScale, int base, int bit);
 
 /* Run's rolls of FF9's escape chance: as many as the L1+R1 hold would have made in a rank-1 delay at the normal
  * battle speed (one roll every hold + 1 vsyncs, the gauge filling atbSpeed a vsync: the release's own constants,

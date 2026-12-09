@@ -415,7 +415,7 @@ data, so perhaps beside `SquareRoot0` in symbols.psyq.*.txt; `SquareRoot0_table`
 it, if the signatures say), sized as `s16[192]`. The port renames its one reference when it lands.
 Done: `SquareRoot0_table` in symbols.psyq.*.txt (decomp 924c1eca), and the port uses it.
 
-### R42 (2026-12-08). Battle scripts' shared variables, and the switch targets the tools don't follow
+### R42 (2026-12-08). Battle scripts' shared variables, and the switch targets the tools don't follow — **answered** (decomp 2867db33: `EVT_GB_WYERD_COUNT`, evtdis follows jump tables, `--battle`)
 For the turn-based option (docs/ctb.md, docs/ctb-script-audit.md) the port maps every battle script's ATB use onto
 turns. Answered by the port since (2026-12-09): `vd4_c8` is global variable 0xC8, written only by Wyerd's own
 encounters 23/24: a count of Wyerd battles (each one's init steps it 0 -> 1 -> 2 -> 3, 4 -> 5; at 3 and 4 its turns
@@ -1032,7 +1032,7 @@ The port rebuilds the PS1 bytes (config/patches.txt, port_btlfx_prev_env). Asked
 the original's (as the MIPS has it) and what the PS1's words make of it, ideally as an explicit expression of those
 words, so a port need not rely on the layout around the pointer.
 
-### F42 (2026-12-08). tools/evtscript/optab.json reads op 0x38 with three argument bytes
+### F42 (2026-12-08). tools/evtscript/optab.json reads op 0x38 with three argument bytes — **answered** (decomp 2867db33: widths checked against evt_execInstr; 0 of 562 encounters fail, was 225)
 `EVT_OP_BTL_ENEMY_CMD` (0x38, include/ff9.h) takes one u8 (the C reads one argument: btl_setEnemyCmd by the
 function level), but `optab.json` gives it `"args": "bbb"`, so `evtdis.py` loses its place after every op 0x38 and
 misreads what follows (battle scripts' counter and turn functions: 7 of 562 encounters fail to disassemble, and in

@@ -87,11 +87,11 @@ Implementation, through link-time overrides (`config/overrides.txt`) with `_game
 ## 4. Statuses and other timers
 
 FF9 sets each timed status's timer when it lands (`btl_addStatus`, btl_status.c:194) and counts it down by
-`atbSpeed` every battle frame. In one gauge's fill (`maxAtb / atbSpeed` vsyncs) a timer loses
-`maxAtb / 4` points whatever the battle speed, Haste or Slow. **CTB keeps FF9's timers as they are and subtracts
-`maxAtb / 4` at the end of each of the unit's own turns** (lost turns included, airborne Jump turns excluded, as FF9
-doesn't count while the gauge is inactive). Every status lasts as many of its victim's turns as it lasted gauges in
-FF9, Spirit and Speed keep their roles, and no table is needed.
+`atbSpeed` every battle frame: in one gauge's fill a timer loses `maxAtb / 4` whatever the battle speed, Haste or
+Slow. **CTB counts every status in its victim's own turns, exactly**: when a status lands, FF9's timer for that unit
+(its scale, Spirit and Speed) is made a whole number of turns, `timer / (maxAtb / 4)` rounded (at least 1, times
+the status's balance scale: `ctb_core.c`), and it goes down by exactly one at the end of each of the unit's own turns
+(lost turns included, airborne Jump turns excluded). Spirit and Speed keep their roles; the count is exact.
 
 Durations, from the timer's scale on the disc (battle status table, `BTL_COMMON_STATUS_INFO`) and the formulas in
 `btl_addStatus`, in the victim's turns:
@@ -109,27 +109,22 @@ Durations, from the timer's scale on the disc (battle status table, `BTL_COMMON_
 | Haste, Reflect | B | 40 | 2.7 | 5.7 | 11.2 | 3.4 | 8 | 10 |
 | Float, Vanish | B | 30 | 2 | 4.3 | 8.4 | 2.6 | 6 | 7.5 |
 
-(Fractions: a status ends at the first turn end that takes its timer below 0, so 5.7 lasts 6 turns. Mini has a
-scale but no timer, `BTL_STATUS_TIMED` leaves it out.)
+(Rounded to the nearer whole turn: 5.7 lasts 6, 4.3 lasts 4. Mini has a scale but no timer, `BTL_STATUS_TIMED`
+leaves it out.)
 
-**Doom and Gradual Petrify** already come out at FFX's 5 for a unit whose Speed equals its Spirit (most of the
-party, most enemies within a few points), 4-6 for a typical spread. The count over the unit
-(`btl_drawStatusCountdown`) shows turns left: `ceil(timer / (maxAtb / 4))`, so it starts at 5 and goes down by
-one on each of the victim's turns. FF9's 10-to-1 count was in tenths of the timer, not turns.
+**Doom and Gradual Petrify** come out at FFX's 5 for a unit whose Speed equals its Spirit (most of the party, most
+enemies within a few points), 4-6 for a typical spread. The count over the unit (`btl_drawStatusCountdown`) is the
+turns left, exactly: the timer holds turns - 1 and `countdownStep` is 10.
 
-The **real FF9 turn cycle** is longer than a gauge's fill: the gauge waits while the menu is open (Active mode), the
-command waits in the queue and the animation plays, and status timers run all the while. Measured (§16): under the ATB
-statuses last 0.47 of the turns one fill a turn gives, at a normal player's pace. So **a turn takes two fills' worth
-off the timers** (`CTB_TURN_FILLS`), and the table above halves: Poison, Regen, Haste, Protect about 3 turns at equal
-Speed and Spirit. **Doom and Gradual Petrify keep one fill a turn**: their count stays FFX's 5 (the design review's
-choice; FF9's own in play would be 2-3).
+The real FF9 turn cycle is longer than a gauge's fill (the menu, the queue, the animations run the timers too): §16
+measured statuses lasting about half as many turns in ATB play. That is real time, which CTB takes out; the counts
+stay one fill a turn, and balance for turn-based play is set by the scales in `ctb_core.c` (§16).
 
-**Damage and healing over time** (`btl_initDotTimer`, btl_status.c:718): the same rule, the tick timers lose
-`maxAtb / 4` per turn and each time one runs out FF9's tick happens (maxHP/16; Venom also maxMP/16). Poison
-and Venom at the end of the victim's turn, Regen at its start. In ticks per turn: Poison `(60 - Spd) / Spr`
-(1.4 at 25/25: about 9% of max HP a turn), Venom half that, Regen `(60 - Spd) / (60 - Spr)` (1 at equal stats);
-doubled by the calibration (two fills a turn). All of a turn's ticks happen, shown as one number. FF9's poison stays
-milder than FFX's 25%.
+**Damage and healing over time**, once a turn: Poison and Venom at the end of the victim's turn, Regen (and
+Auto-Regen) at its start, each the amount FF9's ticks (maxHP/16 every `tickScale * base` of their timer,
+`btl_initDotTimer`) would give in one turn's fill at the unit's stats, rounded (at least 1), times the balance scale:
+Poison `maxHP * (60 - Spd) / (16 * Spr)` (8.75% at 25/25), Venom half that to HP and MP, Regen
+`maxHP * (60 - Spd) / (16 * (60 - Spr))` (6.25% at 25/25). One number a turn; Poison and Venom can KO, as in FF9.
 
 The other statuses:
 - **Sleep, Freeze**: the turn comes and is lost (rank-3 delay); a physical hit wakes / shatters as in FF9.
@@ -140,10 +135,11 @@ The other statuses:
 - **Confuse, Berserk**: the turn is taken automatically (`btl_autoAttack`, as FF9 does on a full gauge).
 - **Silence, Blind, Zombie, Trouble, Confuse, Berserk**: no timer in FF9, none here (FFX counts some of them).
 - **Defend**: lasts until the unit's next turn (FF9 removes it at the next command).
-- **Jump** (`(60 - Spr) * 4 * 10`): Freya is airborne for about one of her turns; she lands (Spear) as her next
-  turn, and in Trance takes off again with it. Her airborne turn is not a turn for her statuses.
-- **Dagger's Trance eidolon** (`(60 - Spr) * 200` per summon, btl_finishCmd): the same conversion, 5 of her turns at
-  equal stats; it gets its own slot in the Act List and fires as the free command it is.
+- **Jump** (`(60 - Spr) * 4 * 10`): Freya's airtime is that timer in her whole turns (`(60 - Spr) / (60 - Spd)`
+  rounded, at least 1: 1 at equal stats); her turns in the air pass, the last one is her landing (Spear), and in
+  Trance she takes off again with it. Her airborne turns are not turns for her statuses.
+- **Dagger's Trance eidolon** (`(60 - Spr) * 200` per summon, btl_finishCmd): the same conversion, made her whole
+  turns (5 at equal stats); it comes at the end of the last, as the free command it is.
 - **Trance gauge**: no time involved (it fills on damage and empties per action); unchanged.
 - **Automatic commands** (Counter, Return Magic, Auto-Potion, Charge!, Cover, Auto-Life, enemy counters and
   reactions): free, as in FF9; they don't move anyone's counter. Auto-Life's revival sets a rank-3 delay.
@@ -299,9 +295,7 @@ Taken with the design review (2026-12-09):
   each unit's statuses and ATB with the last look, each vsync.
 - A turn ends once the unit's command and everything queued after it are done (no current command, nothing runnable in
   the queue, no menu up). An enemy turn whose script queues nothing for 600 vsyncs ends (logged).
-- Statuses: as §4, with these details. A timed status's timer is lowered by 1 when it lands, so one worth exactly n
-  turns lasts n (FF9's "below 0" would give n + 1). Poison, Venom and Regen tick as often as their timers run out in the
-  turn's time (all of a turn's ticks at its end, one number shown with their total); Regen ticks at the end too. Jump's
+- Statuses: as §4 (exact turns since §16's revision). Jump's
   timer is not a status timer here: her airtime is one turn, and her landing (Spear) is that turn.
 - Run: L1 + R1 (once per press) or the RUN button, during the unit's command menu. A fight that can't be escaped says
   so and the turn stays.
@@ -396,13 +390,17 @@ Taken with the design review (2026-12-09):
 ## 16. Calibration, and the follow-ups of the review (2026-12-09)
 
 - **Statuses against real ATB play.** With the option off and `FF9_CTB_CALIB=1`, ctb.c counts each unit's own turns
-  while the statuses `FF9_CTB_ADD` lays on it last, laying each again when it ends; logged against the turns one gauge
-  fill a turn would give. Sealion and Black Waltz 1 (21), the party Defending (`cast=4,179`), Active mode, Cross every
-  30 / 90 / 180 frames (a quick, normal, slow player), 40 000 frames, 78 samples each: Poison, Regen, Haste, Slow,
-  Float, Shell, Protect, Reflect lasted **0.49 / 0.47 / 0.36** of those turns. So a turn takes two fills off the
-  timers (`CTB_TURN_FILLS`, ctb_core.h) and the damage-over-time ticks of that time; Doom and Gradual Petrify keep one
-  (5 turns, the review's choice). Under the option, checked: Doom KO at the 5th turn, Haste and Regen 2 turns where
-  they had 4, Poison several ticks a turn.
+  while the statuses `FF9_CTB_ADD` lays on it last, laying each again when it ends; logged against the turns CTB gives.
+  Sealion and Black Waltz 1 (21), the party Defending (`cast=4,179`), Active mode, Cross every 30 / 90 / 180 frames,
+  40 000 frames, 78 samples each: they lasted **0.49 / 0.47 / 0.36** of those turns (the menu, the queue and the
+  animations run FF9's timers too). A first answer halved the turns to match; the review found that too short and
+  the "about" wrong for a turn-based game.
+- **Exact turns** (the review's model): every timed status a whole number of its victim's own turns, from FF9's
+  formula at its stats, one less at the end of each; Poison, Venom and Regen once a turn with the amount FF9's rate
+  gives a turn (§4); the eidolon's interval and Jump's airtime in whole turns. Balance for turns: the scales in
+  `ctb_core.c` (`duration_scale`, `dot_scale`), all 1/1 (FF9's) for now. Checked under the option (`FF9_CTB_LOG`
+  logs each landing's count and each tick): Doom 5 (4, 3, 2, 1, KO at the 5th), Haste 4, Regen 5 with exactly 5 heals
+  of +28, Poison 6 with exactly 6 of -34. `make test-ctb` checks the counts and amounts.
 - **Japanese**: the Act List's enemy rows show as much of the name as fits, drawn and measured by the game's own text
   code (`fit_name`: whole characters, two-byte codes from the font's `extCode` and the kanji font's `codeBase`), any
   release's: トンベ (トンベリ) A / B / C, in the JP build in Azahar.

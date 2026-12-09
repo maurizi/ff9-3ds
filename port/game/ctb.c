@@ -29,6 +29,8 @@ void o0b_btl_tickVenomMp(BtlUnit *unit);
 void o0b_btl_tickRegen(BtlUnit *unit);
 void o0b_btl_spawnTickPopups(BtlUnit *unit);
 void o0b_btl_spawnPopups(BtlUnit *unit);
+void o0b_btl_killUnit(BtlUnit *unit);
+s32 o0b_btl_hasEnemyFlag(BtlUnit *unit, s32 flag);
 u8 o0b_btl_isCmdPending(BtlCmd *cmd);
 u32 o0b_btl_addStatus(BtlUnit *unit, u32 status);
 s32 o0b_btl_removeStatus(BtlUnit *unit, u32 status);
@@ -39,6 +41,7 @@ void o0b_btl_showMessage(u32, ...);
 void o0b_btlui_closeMenu(void);
 
 static int calib_started; static BtlCmd *calib_cmd; /* (the calibration's, below) */
+static int eid_turns = -1; /* trance Dagger's eidolon: her turns until it comes again (-1: not counted yet) */
 int port_ctb_on; /* this battle is turn-based (read by the patched btlui_updateMenu) */
 
 #define CTB_RUN 0x100 /* (Run's rank: not one of the game's commands) */
@@ -55,6 +58,7 @@ static struct {
     u8 turned;      /* it has had a turn this battle */
     u8 party_since; /* party turns ended since its last turn began */
     u8 zeros;       /* script writes of 0 seen in a row (2 within HOLD_VSYNCS: held, no turns) */
+    u8 air;         /* Jump: her airborne turns left (whole turns from FF9's jump timer) */
     long zero_at;   /* the vsync of the last of them */
 } st[CTB_UNITS];
 
@@ -89,7 +93,7 @@ void o0b_btlui_init(void) {
     cur = NULL;
     run_req = 0;
     started = 0;
-    calib_started = 0, calib_cmd = NULL;
+    calib_started = 0, calib_cmd = NULL, eid_turns = -1;
 }
 
 /* ---- the game's ATB gate: with turns it is the battle's own switch (scripted scenes stop it), not the menu's
@@ -187,11 +191,18 @@ static void sync(void) {
         if ((was ^ now) & (NO_TURN | LOST_TURN | BTL_STATUS_HASTE | BTL_STATUS_SLOW | BTL_STATUS_JUMP)) disturbed = 1;
         if ((was & BTL_STATUS_KO) && !(now & BTL_STATUS_KO)) st[i].counter = m; /* (revived: a normal turn's wait) */
         if (added & BTL_STATUS_SLOW) st[i].counter *= 2;                        /* (FFX: Slow doubles the wait) */
-        /* (a timed status counts its turns: it ends at the turn end that takes its timer below 0, so one landing
-         * at exactly n turns' worth lasts n; the Doom/Gradual Petrify number shows turns left) */
-        for (int k = 0; k < 16; k++)
-            if (added & BTL_STATUS_TIMED & (BTL_STATUS_POISON << k)) u->statusTimers[k] -= 1;
-        if (now & (BTL_STATUS_DOOM | BTL_STATUS_GRADUAL_PETRIFY)) u->countdownStep = (s16)(ctb_doom_time(m) * 10);
+        /* (a timed status lands: FF9's timer for it made its whole number of turns, kept as turns - 1 in the timer, so
+         * it ends at the end of its last turn (the timer below 0) and the Doom/Gradual Petrify number, timer * 10 /
+         * countdownStep + 1, shows the turns left) */
+        for (int k = 0; k < 16; k++) {
+            u32 bit = BTL_STATUS_POISON << k;
+            if (!(added & bit & (BTL_STATUS_TIMED | BTL_STATUS_JUMP))) continue;
+            int n = ctb_turns(u->statusTimers[k], m, 16 + k);
+            if (log_on()) port_log("ctb: unit %d status bit %d lands: %d turns\n", i, 16 + k, n);
+            if (bit == BTL_STATUS_JUMP) st[i].air = (u8)(n > 255 ? 255 : n);
+            else u->statusTimers[k] = (s16)(n - 1);
+        }
+        if (now & (BTL_STATUS_DOOM | BTL_STATUS_GRADUAL_PETRIFY)) u->countdownStep = 10;
         st[i].status = now;
         if (u->atb == st[i].mirror) continue;
         if (u == cur) { /* (the turn's own unit: kept for the turn's end; the game's own empty when it acts is not one) */
@@ -283,50 +294,61 @@ int port_ctb_forecast(BtlUnit **out, int n, const CtbPreview *pv, int *self) {
 }
 
 /* ---- the end of a unit's own turn: its statuses lose one turn (FF9's timers less maxAtb / 4, §4) ---- */
-static void dot(BtlUnit *u, int k, int bit, int32_t t) {
-    s16 *timer = &u->dotTimers[k];
-    *timer = (s16)(*timer - t);
-    int n = 0, hp = 0, mp = 0;
-    while (*timer <= 0 && n < 8) { /* (FF9's ticks in that time: each one re-arms the timer, its rest kept) */
-        s16 rest = *timer;
-        o0b_btl_initDotTimer(u, bit);
-        *timer = (s16)(*timer + rest);
-        if (u->hp == 0) break;
-        if (bit == BTL_STATUS_REGEN_BIT) o0b_btl_tickRegen(u), hp += u->tickHeal;
-        else {
-            o0b_btl_tickPoison(u), hp += u->tickDamage;
-            if (bit == BTL_STATUS_VENOM_BIT) o0b_btl_tickVenomMp(u), mp += u->tickMpDamage;
-        }
-        n++;
+/* Poison and Venom at the end of the unit's turn, Regen at its start: once a turn, what FF9's ticks would in a turn's
+ * fill at its stats (ctb_dot; btl_tickPoison / btl_tickVenomMp / btl_tickRegen's effects, with that amount) */
+static int dot_amount(BtlUnit *u, int bit, int max) {
+    int base = bit == BTL_STATUS_REGEN_BIT ? (60 - u->spirit) * 4 : u->spirit * 4; /* (btl_initDotTimer's) */
+    return ctb_dot(max, max_atb(u), battle()->statusInfo[bit].tickScale, base, bit);
+}
+static void poison_turn(BtlUnit *u, int venom) {
+    if (u->status & BTL_STATUS_PETRIFY) return;
+    int dmg = dot_amount(u, venom ? BTL_STATUS_VENOM_BIT : BTL_STATUS_POISON_BIT, u->max->maxHp);
+    if (dmg < u->hp) u->hp = (u16)(u->hp - dmg);
+    else o0b_btl_killUnit(u);
+    u->tickDamage = (s16)dmg;
+    u->tickFlags |= BTL_TICK_POISON;
+    if (venom) {
+        int md = dot_amount(u, BTL_STATUS_VENOM_BIT, u->max->maxMp);
+        u->mp = (s16)(md < u->mp ? u->mp - md : 0);
+        u->tickMpDamage = (s16)md;
+        u->tickFlags |= BTL_TICK_VENOM_MP;
     }
-    if (*timer <= 0) *timer = 1;
-    if (!n) return;
-    if (bit == BTL_STATUS_REGEN_BIT) u->tickHeal = (s16)hp; /* (one popup with the turn's total) */
-    else u->tickDamage = (s16)hp, u->tickMpDamage = (s16)mp;
+    if (log_on()) port_log("ctb: unit %d %s -%d hp\n", idx(u), venom ? "venom" : "poison", dmg);
+    o0b_btl_spawnTickPopups(u);
+}
+static void regen_turn(BtlUnit *u) {
+    if (u->hp == 0 || (u->status & (BTL_STATUS_PETRIFY | BTL_STATUS_KO)) || !((u->status | u->autoStatus) & BTL_STATUS_REGEN)) return;
+    int amount = dot_amount(u, BTL_STATUS_REGEN_BIT, u->max->maxHp);
+    if ((u->status & BTL_STATUS_ZOMBIE) || o0b_btl_hasEnemyFlag(u, BTL_ENEMY_UNDEAD)) { /* (it hurts the undead) */
+        u->tickFlags |= BTL_TICK_REGEN_HURTS;
+        if (amount < u->hp) u->hp = (u16)(u->hp - amount);
+        else o0b_btl_killUnit(u);
+    } else u->hp = (u16)(u->hp + amount < u->max->maxHp ? u->hp + amount : u->max->maxHp);
+    u->tickHeal = (s16)amount;
+    u->tickFlags |= BTL_TICK_REGEN;
+    if (log_on()) port_log("ctb: unit %d regen +%d hp\n", idx(u), amount);
     o0b_btl_spawnTickPopups(u);
 }
 
 static void status_turn(BtlUnit *u) {
     Battle *b = battle();
-    int32_t t = ctb_turn_time(max_atb(u));
-    if (u->status & BTL_STATUS_VENOM) dot(u, 0, BTL_STATUS_VENOM_BIT, t);
-    if (u->status & BTL_STATUS_POISON) dot(u, 1, BTL_STATUS_POISON_BIT, t);
-    if ((u->status | u->autoStatus) & BTL_STATUS_REGEN) dot(u, 2, BTL_STATUS_REGEN_BIT, t);
-    /* trance Dagger's eidolon follow-up (btl_updateUnitStatus's, counted in her turns) */
+    if (u->status & BTL_STATUS_VENOM) poison_turn(u, 1);
+    else if (u->status & BTL_STATUS_POISON) poison_turn(u, 0);
+    /* trance Dagger's eidolon follow-up: FF9's timer for it made her whole turns; it comes at the end of the last */
     if ((u->status & BTL_STATUS_TRANCE) && BTL_UNIT_INDEX(u->flags) == CHR_DAGGER && (b->cmdFlags & BTL_CMDF_EIDOLON_TIMER) &&
         !(b->cmdFlags & BTL_CMDF_EIDOLON_QUEUED)) {
-        b->eidolonTimer = (s16)(b->eidolonTimer - t);
-        if (b->eidolonTimer <= 0) {
+        if (eid_turns < 0) eid_turns = ctb_turns(b->eidolonTimer, max_atb(u), -1);
+        if (--eid_turns <= 0) {
             o0b_btl_setCmd(u->delayedCmd, BTL_CMD_TRANCE_EIDOLON, b->eidolonAbility, o0b_btl_getUnitsWithStatus(1, 0), 8);
             b->cmdFlags |= BTL_CMDF_EIDOLON_QUEUED;
+            eid_turns = -1; /* (counted again from the timer btl_finishCmd sets after it) */
         }
     }
-    /* the timed statuses (btl_tickStatusTimers, by a turn) */
+    /* the timed statuses: one turn less each (their timers hold turns - 1: landing, in sync) */
     for (int i = 0; i < 16; i++) {
         u32 bit = BTL_STATUS_POISON << i;
-        if (!(u->status & bit & BTL_STATUS_TIMED) || bit == BTL_STATUS_JUMP) continue; /* (Jump's is her airtime: turns, here) */
-        u->statusTimers[i] = (s16)(u->statusTimers[i] - (bit & (BTL_STATUS_DOOM | BTL_STATUS_GRADUAL_PETRIFY) ? ctb_doom_time(max_atb(u)) : t));
-        if (u->statusTimers[i] >= 0) continue;
+        if (!(u->status & bit & BTL_STATUS_TIMED) || bit == BTL_STATUS_JUMP) continue;
+        if (--u->statusTimers[i] >= 0) continue;
         if (bit == BTL_STATUS_GRADUAL_PETRIFY) {
             if (!o0b_btl_isCmdPending(u->koCmd) && o0b_btl_addStatus(u, BTL_STATUS_PETRIFY) != 2) {
                 o0b_btl_removeStatus(u, BTL_STATUS_GRADUAL_PETRIFY);
@@ -343,8 +365,8 @@ static void status_turn(BtlUnit *u) {
 static void end_turn(BtlUnit *u, int rank) {
     int i = idx(u);
     if (!cur_air && u->hp != 0 && !(u->status & (BTL_STATUS_KO | BTL_STATUS_PETRIFY))) status_turn(u);
-    if (log_on()) port_log("ctb: end unit %d rank %d%s hp %d status %08x doom %d poison %d\n", i, rank ? rank : 3, cur_air ? " (landing)" : "",
-                           u->hp, (unsigned)u->status, u->statusTimers[BTL_STATUS_DOOM_BIT - 16], u->dotTimers[1]);
+    if (log_on()) port_log("ctb: end unit %d rank %d%s hp %d status %08x doom %d left\n", i, rank ? rank : 3, cur_air ? " (airborne)" : "",
+                           u->hp, (unsigned)u->status, u->statusTimers[BTL_STATUS_DOOM_BIT - 16] + 1);
     cur = NULL;
     if (i >= 0 && i < CTB_UNITS) {
         st[i].counter = ctb_delay(max_atb(u), rank ? rank : 3, (u->status & BTL_STATUS_HASTE) != 0, (u->status & BTL_STATUS_SLOW) != 0);
@@ -392,6 +414,12 @@ static void start_turn(BtlUnit *u) {
     cur = u, cur_rank = 0, cur_wait = 0, cur_air = airborne(u), cur_write = -1;
     u->atb = max_atb(u);
     if (i >= 0 && i < CTB_UNITS) st[i].counter = 0, st[i].mirror = u->atb, st[i].turned = 1, st[i].party_since = 0, st[i].pending = -1;
+    if (!cur_air) regen_turn(u); /* (Regen at the start of the turn) */
+    if (cur_air && i >= 0 && i < CTB_UNITS && st[i].air > 1) { /* (still in the air: a turn of her airtime passes) */
+        st[i].air--;
+        end_turn(u, 3);
+        return;
+    }
     if (cur_air) { /* (the landing: btl_updateUnitStatus's, at her turn instead of on a timer) */
         if (!(battle()->cmdFlags & BTL_CMDF_SPEAR))
             o0b_btl_queueAutoCmd(u, u->delayedCmd->cmdNo == BTL_CMD_JUMP ? BTL_CMD_SPEAR : BTL_CMD_SPEAR_TRANCE,
@@ -444,6 +472,7 @@ void port_ctb_update(void) {
     int now = (g_padHeld & (BTN_L1 | BTN_R1)) == (BTN_L1 | BTN_R1);
     if (cur && cur->flags & BTL_UNIT_PARTY && ((now && !run_held) || run_req)) try_run(b);
     run_held = now, run_req = 0;
+    if (!(b->cmdFlags & BTL_CMDF_EIDOLON_TIMER)) eid_turns = -1;
     if (cur && turn_done(b)) end_turn(cur, cur_rank == CTB_RUN ? 1 : cur_rank);
     if (!cur && !busy(b) && !(b->cmdFlags & BTL_CMDF_ESCAPE)) {
         CtbSlot s[CTB_UNITS] = {0};
@@ -498,8 +527,7 @@ static void calib_lay(BtlUnit *u, int i, u32 bits) {
         u32 bit = BTL_STATUS_POISON << k;
         if (!(bits & bit)) continue;
         o0b_btl_addStatus(u, bit);
-        int32_t q = ctb_fill_time(max_atb(u)); /* (one fill a turn: what the measure is against) */
-        calib[i].predicted[k] = q > 0 ? (u->statusTimers[k] - 1) / q + 1 : 0; /* (the turns ctb.c gives it: -1, below 0) */
+        calib[i].predicted[k] = ctb_turns(u->statusTimers[k], max_atb(u), 16 + k); /* (the turns ctb.c gives it) */
         calib[i].turns[k] = 0;
     }
 }
