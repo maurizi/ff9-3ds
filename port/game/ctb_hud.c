@@ -113,12 +113,12 @@ static void short_name(BtlUnit *u, u8 *out, int n) {
 /* ---- the panel: FFX's Act List, a few turns in a framed column in the top screen's top-right corner, short wide rows
  * (a band of the party member's face; an enemy's name and letter on red); L / R scroll it (in the command menu or
  * between turns: the target window has them as ONE / ALL) ---- */
-enum { ROW_W = 44, ROW_H = 18, ROW_GAP = 2, ROWS = 6, PAD = 8, INSET = 4, AHEAD = 16 };
+enum { ROW_W = 34, ROW_H = 34, ROW_GAP = 2, ROWS = 5, PAD = 8, INSET = 4, AHEAD = 16 };
 static int scroll;          /* rows scrolled down from the turn now */
 static BtlUnit *scroll_cur; /* (the turn it was scrolled in: a new turn shows the list from its top) */
 
-/* a party member's row: rows 3-18 of the portrait's 32x32 face (eyes and nose), its own image slot per card (0-3:
- * the field screen's, unused in battle) */
+/* a party member's row: the portrait's whole 32x32 face, 1:1, the card's own image (its HUD slot and key, battle_ui.c
+ * draw_cards) */
 static int face_row(BtlUnit *u, int x, int y) {
     int card = port_battle_card_of(u);
     Character *c = u->menu ? u->menu->chr : NULL;
@@ -126,22 +126,25 @@ static int face_row(BtlUnit *u, int x, int y) {
     int p = g_portraitByKind[c->info.b.kind];
     const u8 *e = port_portrait(p), *f = port_portrait_face(p);
     if (!e || !f) return 0;
-    ctr_hud_image(card, 0x600u | (u32)p, (const u16 *)e, f + 3 * 32, 32, 16);
-    ctr_hud_draw_top(card, x + (ROW_W - 32) / 2, y + 1, 32, 16, 32, 16);
+    ctr_hud_image(4 + card, 0x200u | (u32)p, (const u16 *)e, f, 32, 32);
+    ctr_hud_draw_top(4 + card, x + (ROW_W - 32) / 2, y + (ROW_H - 32) / 2, 32, 32, 32, 32);
     rect(x, y, ROW_W, ROW_H, 0x502818); /* (behind it: the row's dark blue) */
     return 1;
 }
 
 static void row(BtlUnit *u, int x, int y) {
     if ((u->flags & BTL_UNIT_PARTY) && face_row(u, x, y)) return;
-    /* (an enemy: "TON B" in the small font on FFX's red) */
+    /* (an enemy: its name's first letters in the small font on FFX's red, the letter under them) */
     u8 t[8];
-    short_name(u, t, 3);
+    short_name(u, t, 4);
     int n = 0;
     while (t[n]) n++;
-    int letter = port_ctb_enemy_letter(u);
-    if (letter) t[n++] = ' ', t[n++] = (u8)letter, t[n] = 0;
-    ui_drawSmallDigits(x + (ROW_W - n * 7) / 2 + 1, y + (ROW_H - 8) / 2, 1, t, TEXT_PAL_WHITE);
+    int letter = port_ctb_enemy_letter(u), ty = letter ? y + ROW_H / 2 - 9 : y + (ROW_H - 8) / 2;
+    ui_drawSmallDigits(x + (ROW_W - n * 7) / 2 + 1, ty, 1, t, TEXT_PAL_WHITE);
+    if (letter) {
+        u8 l[2] = {(u8)letter, 0};
+        ui_drawSmallDigits(x + (ROW_W - 7) / 2 + 1, ty + 10, 1, l, TEXT_PAL_YELLOW);
+    }
     rect(x, y, ROW_W, ROW_H, 0x1818A0);
 }
 

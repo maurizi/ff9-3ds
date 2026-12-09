@@ -181,8 +181,8 @@ FF9's escape is holding L1+R1: every 62nd vsync (`BTLUI_ESCAPE_HOLD_FRAMES`) one
 
 ## 7. Battle HUD
 
-**Top screen: the Act List**, as FFX's: a framed column in the top screen's top-right corner, over the battle, six
-short wide rows, scrolled with L / R (first designed as a strip in the 28-pixel margin beside the picture, then a
+**Top screen: the Act List**, as FFX's: a framed column in the top screen's top-right corner, over the battle, five
+square rows (the portraits' shape), scrolled with L / R (first designed as a strip in the 28-pixel margin beside the picture, then a
 column of large slots over its edge: the play-tester's review asked for FFX's).
 - Party slots are the battle portraits (`BTL_COMMON_PORTRAITS`, the cards' faces). Enemy slots are FFX-style plain
   tiles with the enemy's name shortened and a letter when there are several of a kind (GOBLN A / B), the same letter
@@ -359,15 +359,16 @@ Taken with the design review (2026-12-09):
 
 - **The Act List** (`port/game/ctb_hud.c`), drawn into the top screen's UI list (field_hud.c `top_draw`, battle mode)
   each frame of combat with turns on:
-  - a framed panel (the game's window box) 8 pixels in from the top screen's top-right corner: six rows of 44x18
+  - a framed panel (the game's window box) 8 pixels in from the top screen's top-right corner: five rows of 34x34
     pixels from 16 turns ahead, scrolled with L / R alone (repeat as the game's lists; in the command menu or between
     turns, the target window keeps them as ONE / ALL; L + R is Run), back to the top at each turn; the game's scroll
     arrows (UI_SPRITE_SCROLL_UP/DOWN) where turns are hidden;
   - `port_ctb_forecast` (ctb.c): the turn now, then the scheduler run forward on copies of the counters, every
     unit's next turn a rank-3 delay (Haste, Slow) after its last; held-back fills counted in once a party member is
     choosing; held, stopped or KO units out;
-  - party rows: a 32x16 band of the portrait's face (rows 3-18, the eyes) as its own HUD image (slots 0-3, one per
-    card) on dark blue; enemy rows: the name's first 3 letters and the letter ("TON B") in the small font on FFX's red;
+  - party rows: the portrait's whole 32x32 face, 1:1 (the card's own HUD image and slot), on dark blue (a band of
+    the face cut off too much: the play-tester's review); enemy rows: the name's first 4 letters, the letter under
+    them, in the small font on FFX's red;
   - the preview: in the command menu the highlighted command (its single ability: Attack, Defend, Change...), in a
     list the ability under the cursor, while targeting the chosen one and the units marked; its rank places the
     member's own next slot (framed yellow), and Haste, Slow and Stop on the marked units change theirs. Items rank 2.

@@ -126,10 +126,10 @@ with the cursor set and the game's own confirm run. port/game/battle_ui.c.)
 - Wait mode: opening a sub-list pauses ATB exactly as on PS1; no timing changes. **[done: game logic unchanged]**
 - **Turn-based battles** (the options' BATTLE page, BATTLES: TURNS; docs/ctb.md): **[done: port/game/ctb_hud.c,
   battle_ui.c]**
-  - **Top: the Act List**, as FFX's: a framed column in the top screen's top-right corner (8 pixels in), six short
-    wide rows of the coming turns, L / R scrolling it (in the command menu or between turns; the target window keeps
-    them as ONE / ALL) with the game's scroll arrows. Party members by a band of their portrait's face on dark blue,
-    enemies by their name's first letters and A / B / C on FFX's red; the turn now framed white. While a member
+  - **Top: the Act List**, as FFX's: a framed column in the top screen's top-right corner (8 pixels in), five
+    square rows of the coming turns, L / R scrolling it (in the command menu or between turns; the target window keeps
+    them as ONE / ALL) with the game's scroll arrows. Party members by their portrait's whole face, 1:1 (the cards'), on dark
+    blue, enemies by their name's first four letters and A / B / C under them on FFX's red; the turn now framed white. While a member
     chooses, the row of their next turn is framed yellow and moves with the command, spell, item or target
     highlighted (its rank; Haste, Slow, Stop on the targets). (First a strip in the 28-pixel margin, then a column
     of large slots over the right edge: the play-tester's review asked for FFX's.)
