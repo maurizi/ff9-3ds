@@ -185,6 +185,10 @@ static void sync(void) {
             st[i].status = u->status;
             st[i].mirror = u->atb;
             st[i].pending = -1, st[i].turned = 0, st[i].party_since = 0, st[i].zeros = 0;
+            if (log_on())
+                port_log("ctb: unit %d enters: flags %08x (targetable %d hidden %d atb active %d) atbSpeed %d hp %d status %08x\n", i,
+                         (unsigned)u->flags, (u->flags & BTL_UNIT_TARGETABLE) != 0, (u->flags & BTL_UNIT_HIDDEN) != 0,
+                         (u->flags >> BTL_UNIT_ATB_ACTIVE_BIT) & 1, u->atbSpeed, u->hp, (unsigned)u->status);
             continue;
         }
         u32 was = st[i].status, now = u->status, added = now & ~was;
@@ -437,7 +441,10 @@ static void start_turn(BtlUnit *u) {
         } else o0b_btlui_queueMenuUnit(u);
     } else if (evt_battleTrigger(BTL_CMD_ENEMY_TURN, u->unitBit, 0, 0) != 0) {
         u->cmdIssued = 1;
-    } else end_turn(u, 3); /* (no turn script: nothing to do) */
+    } else {
+        if (log_on()) port_log("ctb: unit %d's turn trigger ran nothing\n", i);
+        end_turn(u, 3); /* (no turn script: nothing to do) */
+    }
 }
 
 static int turn_done(Battle *b) {

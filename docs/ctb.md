@@ -364,6 +364,8 @@ Taken with the design review (2026-12-09):
     pixels from 16 turns ahead, scrolled with L / R alone (repeat as the game's lists; in the command menu or between
     turns, the target window keeps them as ONE / ALL; L + R is Run), back to the top at each turn; the game's scroll
     arrows (UI_SPRITE_SCROLL_UP/DOWN) where turns are hidden;
+  - enemy units hidden or untargetable left out of the list (their turns still run, unseen, as in FF9: the Masked
+    Man's fight has two such units, one acting);
   - `port_ctb_forecast` (ctb.c): the turn now, then the scheduler run forward on copies of the counters, every
     unit's next turn a rank-3 delay (Haste, Slow) after its last; held-back fills counted in once a party member is
     choosing; held, stopped or KO units out;

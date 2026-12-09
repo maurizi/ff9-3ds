@@ -180,6 +180,19 @@ int port_ctb_strip_top(void) {
     BtlUnit *cur = port_ctb_current();
     int pvon = preview(cur, &pv), self;
     int n = port_ctb_forecast(list, AHEAD, pvon ? &pv : NULL, &self);
+    /* (enemy units the game hides or won't let be targeted left out: their turns still come, unseen, as in FF9: the
+     * Masked Man's fight has two such units, one of which acts, and they showed as enemies no one could aim at) */
+    int now_shown = cur != NULL, m = 0, self_m = -1;
+    for (int k = 0; k < n; k++) {
+        BtlUnit *u = list[k];
+        if (!(u->flags & BTL_UNIT_PARTY) && ((u->flags & BTL_UNIT_HIDDEN) || !(u->flags & BTL_UNIT_TARGETABLE))) {
+            if (k == 0) now_shown = 0;
+            continue;
+        }
+        if (k == self) self_m = m;
+        list[m++] = u;
+    }
+    n = m, self = self_m;
     if (n <= 0) return 0;
     if (cur != scroll_cur) scroll = 0, scroll_cur = cur;
     if (scroll > n - ROWS) scroll = n - ROWS > 0 ? n - ROWS : 0;
@@ -189,7 +202,7 @@ int port_ctb_strip_top(void) {
     for (int i = 0; i < shown; i++, y += ROW_H + ROW_GAP) {
         int k = scroll + i;
         row(list[k], x, y);
-        if (k == 0 && cur) frame(x, y, ROW_W, ROW_H, 0xF8F8F8);        /* (the turn now) */
+        if (k == 0 && now_shown) frame(x, y, ROW_W, ROW_H, 0xF8F8F8);  /* (the turn now) */
         if (k == self && pvon) frame(x, y, ROW_W, ROW_H, FRAME_RGB);   /* (where its action puts the member's next turn) */
         /* (FF9's hand from the left at the turns of the unit(s) being targeted, as its own target cursor; the turn now
          * has its white frame) */
