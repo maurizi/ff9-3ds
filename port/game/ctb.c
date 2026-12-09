@@ -473,6 +473,13 @@ static int turn_done(Battle *b) {
 void port_ctb_update(void) {
     Battle *b = battle();
     vsync_no++;
+    if (log_on()) { /* (every command as it starts, the automatic ones too: counters, reactions, KO) */
+        static BtlCmd *seen;
+        if (b->curCmd != seen && b->curCmd && b->curCmd->caster)
+            port_log("ctb: command %d ability %d by unit %d starts%s\n", b->curCmd->cmdNo, b->curCmd->subNo,
+                     idx(b->curCmd->caster), b->curCmd->caster == cur ? " (its turn)" : "");
+        seen = b->curCmd;
+    }
     if (!g_btluiState.atbOn || b->phase != BTL_PHASE_COMBAT) return; /* (a scripted stop: no turns, as no gauge fills) */
     sync();
     static int run_held; /* (L1 + R1: Run once per press) */
