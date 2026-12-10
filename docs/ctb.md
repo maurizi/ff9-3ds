@@ -45,8 +45,14 @@ Return Magic, Trance, KO, Auto-Life...) do not.
   at 0. **Ties**: party before enemies; the party in slot order, enemies in slot order. Only one unit has its turn at
   a time; the next turn starts once that unit's command and everything it set off (counters, Return Magic,
   Auto-Potion, KO and Trance sequences, enemy reactions) have finished.
-- **Turn delay** after a unit acts: `maxAtb * rank / 3`, so a rank-3 action costs exactly one FF9 gauge and
-  Speed keeps FF9's weight (a Speed-30 unit's rank 3 is 4800 points, a Speed-20 unit's 6400).
+- **Turn delay** after a unit acts: `(maxAtb + 4800) * rank / 3`: a rank-3 action costs one FF9 gauge and the time
+  an action takes to play (`CTB_ACTION_TIME`, ctb_core.h). Under ATB a unit's gauge doesn't fill while its action
+  waits and plays and everyone else's does, so a real turn is a gauge and an action, and Speed weighs less than the
+  gauges alone say: a Speed-49 enemy against Speed 23 is 3.4 turns to one by the gauges, about 1.7 played (Prison
+  Cage 302 under ATB on the PC host: 7 cage turns to 4 each of Zidane, Steiner and Garnet; the status calibration of
+  §16 found the same, a turn about two gauges). A Speed-30 unit's rank 3 is 9600 points, a Speed-20 unit's 11200.
+  Everything else that counts in gauges (starting gauges, a script's ATB writes, a revived unit's wait) is scaled
+  the same way: a whole gauge is a whole rank-3 turn.
 - **Haste** halves and **Slow** doubles the delay set after each action (FFX; FF9's own factors are 2/3 and 3/2).
   Slow landing also doubles the unit's current counter; Haste landing leaves it (FFX). Removing either affects the
   next delay only.
@@ -216,7 +222,9 @@ the rules:
 - `atb = 0` (Zorn & Thorn on a hit, Catoblepas, Sand Golem, Ragtime Mouse; Black Waltz 3 and Mistodon on some
   party members at the start): a full rank-3 delay.
 - **Held at 0 every frame** (Prison Cage 301 and 302): no turns while held; the counter resumes from a rank-3 delay
-  when released. 302 holds everyone through message steps it counts in frames: a scripted pause.
+  when released. While a script holds anyone, the units it leaves free get no turn before their time: their counters
+  run down at their gauges' rate each frame, as FF9's gauges fill (302 holds everyone but the cage through its
+  messages: without this the cage took two extra turns before Zidane's first; with it the first ten turns are ATB's). 302 holds everyone through message steps it counts in frames: a scripted pause.
 - **Re-filled every frame while a condition holds**: Hades 191 and Tonberry 872-874 all battle; Feather Circle /
   Garuda once the last enemy alive; Ozma and Kraken after each of their turns; Wyerd, Zorn & Thorn 74, Chimera in
   some states; Beatrix 4/73/299 once beaten (her next turn ends the fight). In ATB the unit acts back to back as fast

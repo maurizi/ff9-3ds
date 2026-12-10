@@ -21,7 +21,7 @@ int ctb_pick(CtbSlot *s, int n) {
 }
 
 int32_t ctb_delay(int32_t maxAtb, int rank, int haste, int slow) {
-    int32_t d = maxAtb * rank / 3;
+    int32_t d = (maxAtb + CTB_ACTION_TIME) * rank / 3;
     if (haste && !slow) d /= 2;
     else if (slow && !haste) d *= 2;
     return d > 0 ? d : 1;

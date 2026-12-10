@@ -6,8 +6,8 @@
  * in place of btl_updateAtb (config/patches.txt), which waits until the turn and everything it set off (counters,
  * reactions, KO and Trance sequences) are over, sets the unit's next counter from its action's rank and counts its
  * statuses down by one turn, then gives the next turn. The unit-status update's timed block is off
- * (o0b_btl_isAtbRunning below), as these count in turns. Unit ATB values are kept as maxAtb - counter, for anything
- * that reads them; a value the game or a script wrote is read back as a counter (docs/ctb.md §8). */
+ * (o0b_btl_isAtbRunning below), as these count in turns. Unit ATB values are kept as the gauge points the counter
+ * stands for (a rank-3 turn a whole gauge), for anything that reads them; a value the game or a script wrote is read back as a counter (docs/ctb.md §8). */
 #define M2CTX
 #include "ovl_0b.h"
 #include "port_settings.h"
@@ -84,6 +84,9 @@ static int log_on(void) { /* (FF9_CTB_LOG: each turn in the log, for tests) */
 static Battle *battle(void) { return g_gameState->gameData->ctx.battle; }
 static int idx(BtlUnit *u) { return (int)(u - battle()->units); }
 static int32_t max_atb(BtlUnit *u) { return u->max->maxAtb > 0 ? u->max->maxAtb : 1; }
+/* FF9's gauge points still to fill (0..maxAtb) as a counter: a whole gauge is a rank-3 turn, the action's time with it
+ * (CTB_ACTION_TIME), so a script's half gauge is half a turn and an empty one a whole */
+static int32_t scaled(int32_t m, int32_t points) { return points <= 1 ? points : (int32_t)((int64_t)points * ctb_delay(m, 3, 0, 0) / m); }
 
 /* ---- battle start: the option is taken for the battle (btlui_init runs once a battle, btl_main) ---- */
 void o0b_btlui_init(void) {
@@ -141,11 +144,12 @@ static void test_statuses(void) {
 static void written(int i, BtlUnit *u, int32_t v) {
     disturbed = 1;
     int32_t m = max_atb(u), c = v >= m ? 0 : v <= 0 ? m : m - v;
+    c = scaled(m, c);
     if (v <= 0) {
         st[i].zeros = vsync_no - st[i].zero_at <= HOLD_VSYNCS ? (u8)(st[i].zeros < 2 ? st[i].zeros + 1 : 2) : 1;
         st[i].zero_at = vsync_no;
         st[i].pending = -1;
-        st[i].counter = m;
+        st[i].counter = c;
         return;
     }
     st[i].zeros = 0;
@@ -180,8 +184,8 @@ static void sync(void) {
         int32_t m = max_atb(u);
         if (st[i].unit != u) { /* (FF9's starting gauge, as btl_init rolled it; a surprised side waits a full turn) */
             st[i].unit = u;
-            st[i].counter = u->atb >= m ? 0 : m - u->atb;
-            if (!started && (int)(u->flags & BTL_UNIT_PARTY) == surprised()) st[i].counter = m;
+            st[i].counter = scaled(m, u->atb >= m ? 0 : m - u->atb);
+            if (!started && (int)(u->flags & BTL_UNIT_PARTY) == surprised()) st[i].counter = ctb_delay(m, 3, 0, 0);
             st[i].status = u->status;
             st[i].mirror = u->atb;
             st[i].pending = -1, st[i].turned = 0, st[i].party_since = 0, st[i].zeros = 0;
@@ -193,7 +197,7 @@ static void sync(void) {
         }
         u32 was = st[i].status, now = u->status, added = now & ~was;
         if ((was ^ now) & (NO_TURN | LOST_TURN | BTL_STATUS_HASTE | BTL_STATUS_SLOW | BTL_STATUS_JUMP)) disturbed = 1;
-        if ((was & BTL_STATUS_KO) && !(now & BTL_STATUS_KO)) st[i].counter = m; /* (revived: a normal turn's wait) */
+        if ((was & BTL_STATUS_KO) && !(now & BTL_STATUS_KO)) st[i].counter = ctb_delay(m, 3, 0, 0); /* (revived: a normal turn's wait) */
         if (added & BTL_STATUS_SLOW) st[i].counter *= 2;                        /* (FFX: Slow doubles the wait) */
         /* (a timed status lands: FF9's timer for it made its whole number of turns, kept as turns - 1 in the timer, so
          * it ends at the end of its last turn (the timer below 0) and the Doom/Gradual Petrify number, timer * 10 /
@@ -223,7 +227,7 @@ static void mirror(void) {
         int i = idx(u);
         if (i < 0 || i >= CTB_UNITS || st[i].unit != u) continue;
         if (u != cur) {
-            int32_t m = max_atb(u), v = m - st[i].counter;
+            int32_t m = max_atb(u), v = m - (int32_t)((int64_t)st[i].counter * m / ctb_delay(m, 3, 0, 0)); /* (in gauge points) */
             u->atb = (s16)(v < 1 ? 1 : v); /* (never 0: a script's 0 must show as a write) */
         }
         st[i].mirror = u->atb;
@@ -509,7 +513,23 @@ void port_ctb_update(void) {
             if (i < 0 || i >= CTB_UNITS || st[i].unit != u) continue;
             s[i] = (CtbSlot){st[i].counter, (uint8_t)(can_turn(u) && !held(i)), (uint8_t)(u->flags & BTL_UNIT_PARTY), (uint8_t)i};
         }
-        int i = ctb_pick(s, CTB_UNITS);
+        /* (a script holding units at 0, Prison Cage 302's message steps: the ones it doesn't hold take no turn before
+         * their time, their counters running down at their gauge's rate as FF9's would fill; without this the one
+         * unit left free took turn after turn while the rest waited) */
+        int holding = 0, due = 0;
+        for (BtlUnit *u = b->unitList; u; u = u->next) {
+            int k = idx(u);
+            if (k >= 0 && k < CTB_UNITS && st[k].unit == u && can_turn(u) && held(k)) holding = 1;
+        }
+        if (holding)
+            for (int k = 0; k < CTB_UNITS; k++) {
+                if (!s[k].ready) continue;
+                BtlUnit *u = st[k].unit;
+                int32_t step = scaled(max_atb(u), u->atbSpeed > 0 ? u->atbSpeed : 1);
+                st[k].counter = s[k].counter = s[k].counter > step ? s[k].counter - step : 0;
+                if (!s[k].counter) due = 1;
+            }
+        int i = !holding || due ? ctb_pick(s, CTB_UNITS) : -1;
         if (i >= 0) {
             for (int k = 0; k < CTB_UNITS; k++)
                 if (s[k].ready) st[k].counter = s[k].counter;

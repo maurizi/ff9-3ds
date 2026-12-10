@@ -17,7 +17,14 @@ typedef struct {
 /* the unit whose turn comes next among the ready ones (-1: none). Its counter is taken off every ready unit's. */
 int ctb_pick(CtbSlot *s, int n);
 
-/* the counter a unit's action sets: maxAtb * rank / 3, halved with Haste, doubled with Slow (both: neither) */
+/* The time an action takes to play, in ATB points (docs/ctb.md §3): under ATB a unit's gauge doesn't fill while its
+ * action waits and plays, and everyone else's does, so a real turn is a gauge and an action. Measured in Prison Cage
+ * 302 under ATB (the cage, Speed 49, 7 turns to Zidane's (23) and Steiner's (18) 4 each) and by the status
+ * calibration (§16: a turn about two gauges at Speed 25). A Speed 49 enemy gets about 1.6 turns per Speed 23 unit's,
+ * not FF9's raw 3.4. */
+#define CTB_ACTION_TIME 4800
+/* the counter a unit's action sets: (maxAtb + CTB_ACTION_TIME) * rank / 3, halved with Haste, doubled with Slow (both:
+ * neither) */
 int32_t ctb_delay(int32_t maxAtb, int rank, int haste, int slow);
 
 /* an action's rank (1 instant .. 6 heaviest; 3 normal): BtlCmd.cmdNo and subNo (the ability, or the item) */

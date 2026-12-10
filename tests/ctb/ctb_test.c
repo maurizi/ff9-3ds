@@ -23,22 +23,32 @@ int main(void) {
     CtbSlot none[1] = {{5, 0, 1, 0}};
     CHECK(ctb_pick(none, 1) == -1);
 
-    /* delays: rank 3 is one gauge; Haste halves, Slow doubles, both cancel */
-    CHECK(ctb_delay(max_atb(30), 3, 0, 0) == 4800);
-    CHECK(ctb_delay(max_atb(30), 1, 0, 0) == 1600);
-    CHECK(ctb_delay(max_atb(30), 6, 0, 0) == 9600);
-    CHECK(ctb_delay(max_atb(30), 3, 1, 0) == 2400);
-    CHECK(ctb_delay(max_atb(30), 3, 0, 1) == 9600);
-    CHECK(ctb_delay(max_atb(30), 3, 1, 1) == 4800);
+    /* delays: rank 3 is one gauge and an action's time (4800); Haste halves, Slow doubles, both cancel */
+    CHECK(ctb_delay(max_atb(30), 3, 0, 0) == 9600);
+    CHECK(ctb_delay(max_atb(30), 1, 0, 0) == 3200);
+    CHECK(ctb_delay(max_atb(30), 6, 0, 0) == 19200);
+    CHECK(ctb_delay(max_atb(30), 3, 1, 0) == 4800);
+    CHECK(ctb_delay(max_atb(30), 3, 0, 1) == 19200);
+    CHECK(ctb_delay(max_atb(30), 3, 1, 1) == 9600);
 
-    /* a Speed 40 unit acts twice per a Speed 20 unit's turn and a half: speeds keep FF9's ratio */
+    /* a Speed 40 unit against a Speed 20 one: 8000 vs 11200 points a turn, as FF9 plays them (a gauge and an action),
+     * not the gauges' two to one */
     CtbSlot r[2] = {{0, 1, 1, 0}, {0, 1, 0, 0}};
     int32_t d[2] = {ctb_delay(max_atb(40), 3, 0, 0), ctb_delay(max_atb(20), 3, 0, 0)};
     r[0].counter = d[0], r[1].counter = d[1];
     int out[60], n = ctb_forecast(r, 2, d, out, 60), a = 0;
     CHECK(n == 60);
     for (int i = 0; i < n; i++) a += out[i] == 0;
-    CHECK(a == 40); /* (6400 vs 3200 points: two to one) */
+    CHECK(a == 35); /* (11200 vs 8000 points: 1.4 to one) */
+    /* Prison Cage 302 (Speed 49) against Zidane (23): about 1.6 turns to his one, as under ATB (7 to 4) */
+    {
+        CtbSlot q[2] = {{0, 1, 1, 0}, {0, 1, 0, 1}};
+        int32_t e[2] = {ctb_delay(max_atb(23), 3, 0, 0), ctb_delay(max_atb(49), 3, 0, 0)};
+        q[0].counter = e[0], q[1].counter = e[1];
+        int o[52], z = 0, cnt = ctb_forecast(q, 2, e, o, 52);
+        for (int i = 0; i < cnt; i++) z += o[i] == 0;
+        CHECK(z == 20); /* (52 turns: 20 his, 32 the cage's) */
+    }
     CHECK(r[0].counter == d[0]); /* (the forecast leaves the slots alone) */
 
     /* ranks (§5) */
