@@ -200,11 +200,19 @@ int port_ctb_strip_top(void) {
     int pvon = preview(cur, &pv), self;
     int n = port_ctb_forecast(list, AHEAD, pvon ? &pv : NULL, &self);
     /* (enemy units the game hides or won't let be targeted left out: their turns still come, unseen, as in FF9: the
-     * Masked Man's fight has two such units, one of which acts, and they showed as enemies no one could aim at) */
+     * Masked Man's fight has two such units, one of which acts, and they showed as enemies no one could aim at. Seen
+     * between commands only: a spell's effect hides every model while it plays (Holy, about 4 s), and the Silver
+     * Dragon left the list for it) */
+    static u32 left_out;
+    if (!b->curCmd) {
+        left_out = 0;
+        for (BtlUnit *v = b->unitList; v; v = v->next)
+            if (!(v->flags & BTL_UNIT_PARTY) && ((v->flags & BTL_UNIT_HIDDEN) || !(v->flags & BTL_UNIT_TARGETABLE))) left_out |= v->unitBit;
+    }
     int now_shown = cur != NULL, m = 0, self_m = -1;
     for (int k = 0; k < n; k++) {
         BtlUnit *u = list[k];
-        if (!(u->flags & BTL_UNIT_PARTY) && ((u->flags & BTL_UNIT_HIDDEN) || !(u->flags & BTL_UNIT_TARGETABLE))) {
+        if (!(u->flags & BTL_UNIT_PARTY) && (left_out & u->unitBit)) {
             if (k == 0) now_shown = 0;
             continue;
         }
