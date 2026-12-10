@@ -510,15 +510,28 @@ static int showing(s32 text) {
     }
     return 0;
 }
+/* (a text the script set again within two seconds of its last set: the same showing going on, though another banner
+ * came up between, as Prison Cage 302's message steps, set every frame, with the cage's attack name shown over them:
+ * its line isn't started again) */
+static int again(s32 text) {
+    static struct { s32 text; long at; } seen[4];
+    static int next;
+    long now = VSync(-1);
+    int r = 0;
+    for (int i = 0; i < 4; i++)
+        if (seen[i].text == text && now - seen[i].at <= 120) { seen[i].at = now; r = 1; }
+    if (!r) seen[next].text = text, seen[next].at = now, next = (next + 1) & 3;
+    return r;
+}
 void o0b_btl_setBanner_game(s32 text, s32 priority);
 void o0b_btl_setBanner(s32 text, s32 priority) {
-    int shown = priority >= g_btlBanner.priority && !showing(text); /* (one of lower priority doesn't replace the banner) */
+    int rep = again(text), shown = priority >= g_btlBanner.priority && !showing(text) && !rep; /* (one of lower priority doesn't replace the banner) */
     o0b_btl_setBanner_game(text, priority);
     if (shown) banner_line(text);
 }
 void o0b_btl_setBannerAt_game(s32 text, s32 priority);
 void o0b_btl_setBannerAt(s32 text, s32 priority) {
-    int shown = priority >= g_btlBanner.priority && !showing(text);
+    int rep = again(text), shown = priority >= g_btlBanner.priority && !showing(text) && !rep;
     o0b_btl_setBannerAt_game(text, priority);
     if (shown) banner_line(text);
 }
