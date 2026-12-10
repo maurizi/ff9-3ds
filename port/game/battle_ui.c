@@ -621,7 +621,28 @@ void o0b_btlui_cmdInput(void) {
  * moved (down if it didn't: the list just opened), else back the other way */
 static void keep_on_listed(MenuList *L, int was) {
     int cur = L->top + L->cursor;
-    if (cur < 0 || cur >= L->count || listed(cur)) return;
+    /* (a move past the view's first or last row starts a scroll, and menuList_update moves top when it ends, after
+     * this: where it lands is checked now. One onto an unlisted row is stopped, the cursor going on to the next listed
+     * row or staying. Checked only after it landed, a second press in the scroll's last frame started another while
+     * the cursor was put on the next listed row, and that one carried it past the list's end: Amarant's Elan, Demi
+     * Shock unlisted before Countdown, its last row, went on to an entry after the list (Darkside, Swd Art's first,
+     * shown as its help), and btlui_getAbilityState read that ability's AP through a NULL pointer: a data abort) */
+    if (L->scroll) {
+        int dest = L->scroll & MENULIST_SCROLL_PAGE ? L->pageTop + L->cursor : cur + (L->scroll & MENULIST_SCROLL_UP ? -1 : 1);
+        if (dest >= L->count) dest = L->count - 1;
+        if (dest < 0 || listed(dest)) return;
+        L->scroll = 0, L->scrollPos = 0;
+        int dir = dest < cur ? -1 : 1;
+        for (int i = dest + dir; i >= 0 && i < L->count; i += dir)
+            if (listed(i)) { list_set_cursor(L, i); return; }
+        return;
+    }
+    if (cur >= L->count) { /* (past the end, however it got there: the last listed row) */
+        for (int i = L->count - 1; i >= 0; i--)
+            if (listed(i)) { list_set_cursor(L, i); return; }
+        return;
+    }
+    if (cur < 0 || listed(cur)) return;
     int dir = cur < was ? -1 : 1;
     for (int pass = 0; pass < 2; pass++, dir = -dir)
         for (int i = cur + dir; i >= 0 && i < L->count; i += dir)

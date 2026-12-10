@@ -89,11 +89,6 @@ src/main/event.c | WinLayout *evt_getMsgLayout(EvtObject *obj, s32 id, s32 flags
 src/ovl_0b/hi_model.c | model->bones[bone] | ((BtlBone *)PSX_PTR(model->bones))[bone] | 4
 # akao_tick -> func_800589F0 with g_akaoSubSeq == NULL (the AKAO init leaves it NULL) and flag 0x100 set
 
-# Amarant's Elan (Trance) has one more ability than Flair: btlui_copyTranceAbilities copies Flair's AP counters across
-# and leaves the last, 0x8D, NULL; the list asks btlui_getAbilityState about every row (the Silver Dragon in Pandemonium,
-# Old 3DS: a data abort at address 0)
-src/ovl_0b/btlui.c | (s16)*entry->apCounters[ability] | (s16)*PSX_NZ(entry->apCounters[ability]) | 1
-
 # Battle Item command confirmed on an empty item list: btlui_getItemListEntry returns NULL, and btlui_selectItem
 # reads p->unk0 for its item-table entry before its own NULL check (world map 9011, disc 4, walking input)
 
