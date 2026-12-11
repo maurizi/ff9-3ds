@@ -60,6 +60,8 @@ static struct {
     u8 zeros;       /* script writes of 0 seen in a row (2 within HOLD_VSYNCS: held, no turns) */
     u8 air;         /* Jump: her airborne turns left (whole turns from FF9's jump timer) */
     long zero_at;   /* the vsync of the last of them */
+    int32_t regen_t;     /* Regen: the time passed since the last turn began (counter points) */
+    int32_t regen_frac; /* and the fraction of an HP it carries (ctb_regen_share) */
 } st[CTB_UNITS];
 
 static BtlUnit *cur;   /* the unit whose turn it is */
@@ -189,6 +191,7 @@ static void sync(void) {
             st[i].status = u->status;
             st[i].mirror = u->atb;
             st[i].pending = -1, st[i].turned = 0, st[i].party_since = 0, st[i].zeros = 0;
+            st[i].regen_t = 0, st[i].regen_frac = 0;
             if (log_on())
                 port_log("ctb: unit %d enters: flags %08x (targetable %d hidden %d atb active %d) atbSpeed %d hp %d status %08x\n", i,
                          (unsigned)u->flags, (u->flags & BTL_UNIT_TARGETABLE) != 0, (u->flags & BTL_UNIT_HIDDEN) != 0,
@@ -316,8 +319,9 @@ void port_ctb_dump(void) {
 }
 
 /* ---- the end of a unit's own turn: its statuses lose one turn (FF9's timers less maxAtb / 4, §4) ---- */
-/* Poison and Venom at the end of the unit's turn, Regen at its start: once a turn, what FF9's ticks would in a turn's
- * fill at its stats (ctb_dot; btl_tickPoison / btl_tickVenomMp / btl_tickRegen's effects, with that amount) */
+/* Poison and Venom at the end of the unit's turn: once a turn, what FF9's ticks would in a turn's fill at its stats
+ * (ctb_dot; btl_tickPoison / btl_tickVenomMp / btl_tickRegen's effects, with that amount). Regen as FFX's: at the
+ * start of every unit's turn, that per-turn amount's share for the time passed (ctb_regen_share) */
 static int dot_amount(BtlUnit *u, int bit, int max) {
     int base = bit == BTL_STATUS_REGEN_BIT ? (60 - u->spirit) * 4 : u->spirit * 4; /* (btl_initDotTimer's) */
     return ctb_dot(max, max_atb(u), battle()->statusInfo[bit].tickScale, base, bit);
@@ -338,18 +342,31 @@ static void poison_turn(BtlUnit *u, int venom) {
     if (log_on()) port_log("ctb: unit %d %s -%d hp\n", idx(u), venom ? "venom" : "poison", dmg);
     o0b_btl_spawnTickPopups(u);
 }
-static void regen_turn(BtlUnit *u) {
-    if (u->hp == 0 || (u->status & (BTL_STATUS_PETRIFY | BTL_STATUS_KO)) || !((u->status | u->autoStatus) & BTL_STATUS_REGEN)) return;
-    int amount = dot_amount(u, BTL_STATUS_REGEN_BIT, u->max->maxHp);
-    if ((u->status & BTL_STATUS_ZOMBIE) || o0b_btl_hasEnemyFlag(u, BTL_ENEMY_UNDEAD)) { /* (it hurts the undead) */
-        u->tickFlags |= BTL_TICK_REGEN_HURTS;
-        if (amount < u->hp) u->hp = (u16)(u->hp - amount);
-        else o0b_btl_killUnit(u);
-    } else u->hp = (u16)(u->hp + amount < u->max->maxHp ? u->hp + amount : u->max->maxHp);
-    u->tickHeal = (s16)amount;
-    u->tickFlags |= BTL_TICK_REGEN;
-    if (log_on()) port_log("ctb: unit %d regen +%d hp\n", idx(u), amount);
-    o0b_btl_spawnTickPopups(u);
+static void regen_all(void) {
+    for (BtlUnit *u = battle()->unitList; u; u = u->next) {
+        int i = idx(u);
+        if (i < 0 || i >= CTB_UNITS || st[i].unit != u) continue;
+        int32_t t = st[i].regen_t;
+        st[i].regen_t = 0;
+        if (u->hp == 0 || (u->status & (BTL_STATUS_PETRIFY | BTL_STATUS_KO | BTL_STATUS_STOP)) || airborne(u) ||
+            !((u->status | u->autoStatus) & BTL_STATUS_REGEN)) {
+            st[i].regen_frac = 0; /* (time without Regen counts for nothing) */
+            continue;
+        }
+        int per = dot_amount(u, BTL_STATUS_REGEN_BIT, u->max->maxHp);
+        int32_t turn = ctb_delay(max_atb(u), 3, (u->status & BTL_STATUS_HASTE) != 0, (u->status & BTL_STATUS_SLOW) != 0);
+        int amount = ctb_regen_share(per, t, turn, &st[i].regen_frac);
+        if (amount <= 0) continue;
+        if ((u->status & BTL_STATUS_ZOMBIE) || o0b_btl_hasEnemyFlag(u, BTL_ENEMY_UNDEAD)) { /* (it hurts the undead) */
+            u->tickFlags |= BTL_TICK_REGEN_HURTS;
+            if (amount < u->hp) u->hp = (u16)(u->hp - amount);
+            else o0b_btl_killUnit(u);
+        } else u->hp = (u16)(u->hp + amount < u->max->maxHp ? u->hp + amount : u->max->maxHp);
+        u->tickHeal = (s16)amount;
+        u->tickFlags |= BTL_TICK_REGEN;
+        if (log_on()) port_log("ctb: unit %d regen +%d hp (%d of %d a turn)\n", i, amount, (int)t, (int)turn);
+        o0b_btl_spawnTickPopups(u);
+    }
 }
 
 static void status_turn(BtlUnit *u) {
@@ -436,7 +453,7 @@ static void start_turn(BtlUnit *u) {
     cur = u, cur_rank = 0, cur_wait = 0, cur_air = airborne(u), cur_write = -1;
     u->atb = max_atb(u);
     if (i >= 0 && i < CTB_UNITS) st[i].counter = 0, st[i].mirror = u->atb, st[i].turned = 1, st[i].party_since = 0, st[i].pending = -1;
-    if (!cur_air) regen_turn(u); /* (Regen at the start of the turn) */
+    regen_all(); /* (Regen at the start of every turn, FFX's) */
     if (cur_air && i >= 0 && i < CTB_UNITS && st[i].air > 1) { /* (still in the air: a turn of her airtime passes) */
         st[i].air--;
         end_turn(u, 3);
@@ -527,12 +544,16 @@ void port_ctb_update(void) {
                 BtlUnit *u = st[k].unit;
                 int32_t step = scaled(max_atb(u), u->atbSpeed > 0 ? u->atbSpeed : 1);
                 st[k].counter = s[k].counter = s[k].counter > step ? s[k].counter - step : 0;
+                st[k].regen_t += step;
                 if (!s[k].counter) due = 1;
             }
         int i = !holding || due ? ctb_pick(s, CTB_UNITS) : -1;
         if (i >= 0) {
-            for (int k = 0; k < CTB_UNITS; k++)
+            int32_t t = st[i].counter > 0 ? st[i].counter : 0; /* (the time to this turn: Regen's) */
+            for (int k = 0; k < CTB_UNITS; k++) {
+                if (st[k].unit) st[k].regen_t += t;
                 if (s[k].ready) st[k].counter = s[k].counter;
+            }
             start_turn(st[i].unit);
         }
     }

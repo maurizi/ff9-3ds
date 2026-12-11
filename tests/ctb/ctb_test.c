@@ -75,6 +75,22 @@ int main(void) {
     CHECK(ctb_dot(1600, max_atb(25), 10, (60 - 25) * 4, 18) == 100); /* (Regen at 25/25: one tick, 1/16) */
     CHECK(ctb_dot(0, max_atb(25), 10, 100, 16) == 0);
     CHECK(ctb_dot(5, max_atb(25), 10, 100, 16) == 1);            /* (at least 1) */
+    /* Regen at every turn's start, its per-turn amount shared out by the time passed: a turn's worth of time in
+     * uneven pieces gives exactly the per-turn amount, the fractions carried */
+    {
+        int32_t frac = 0;
+        int32_t d = ctb_delay(max_atb(25), 3, 0, 0), parts[] = {d / 7, d / 3, d / 5, 0}, sum = 0, got = 0;
+        parts[3] = d - parts[0] - parts[1] - parts[2];
+        for (int k = 0; k < 4; k++) got += ctb_regen_share(100, parts[k], d, &frac), sum += parts[k];
+        CHECK(sum == d && got == 100);
+        frac = 0, got = 0;
+        for (int k = 0; k < 10; k++) got += ctb_regen_share(100, d, d, &frac);
+        CHECK(got == 1000);
+        frac = 0;
+        CHECK(ctb_regen_share(100, d, d / 2, &frac) == 200);      /* (Haste: its turn half the time, twice the rate) */
+        CHECK(ctb_regen_share(100, 0, d, &frac) == 0);
+        CHECK(ctb_regen_share(0, d, d, &frac) == 0);
+    }
     /* Run: about three of FF9's rolls at Speed 25, never none */
     CHECK(ctb_run_rolls(max_atb(25), 10, 0x3D) == 3);
     CHECK(ctb_run_rolls(1, 10, 0x3D) == 1);

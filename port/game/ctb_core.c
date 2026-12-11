@@ -85,6 +85,14 @@ int ctb_dot(int max, int32_t maxAtb, int tickScale, int base, int bit) {
     return v > 0 ? (int)v : 1;
 }
 
+int ctb_regen_share(int perTurn, int32_t elapsed, int32_t turnTime, int32_t *frac) {
+    if (perTurn <= 0 || elapsed <= 0 || turnTime <= 0) return 0;
+    int64_t v = ((int64_t)perTurn * elapsed * 65536 + turnTime / 2) / turnTime + *frac; /* (to the nearer 1/65536) */
+    int n = (int)((v + 32768) >> 16);                                                 /* (and to the nearer HP) */
+    *frac = (int32_t)(v - (int64_t)n * 65536);
+    return n;
+}
+
 int ctb_run_rolls(int32_t maxAtb, int atbSpeed, int holdFrames) {
     int per = atbSpeed * (holdFrames + 1);
     int r = per > 0 ? (int)(maxAtb / 3 / per) : 1;

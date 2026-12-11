@@ -62,7 +62,7 @@ Return Magic, Trance, KO, Auto-Life...) do not.
   Model parts with `atbSpeed = 0` (tentacles, stems) never get a counter, as they never fill.
 - Units with no turns: KO, Petrify, Stop (counter frozen), Jump while airborne, `BTL_UNIT_ATB_ACTIVE` clear, and
   units a script holds (§8). Revived units start at a rank-3 delay (FFX); Petrify and Stop keep their counter.
-- **Turn events**: *start of turn* (Regen heals, Defend ends, Sleep/Freeze/Venom/Confuse/Berserk decide the turn),
+- **Turn events**: *start of turn* (Regen heals every unit that has it, §4; Defend ends, Sleep/Freeze/Venom/Confuse/Berserk decide the turn),
   the action, *end of turn* (status timers and Poison/Venom count down, §4). A lost turn (Sleep, Freeze, Venom) still
   has both events and costs a rank-3 delay.
 - **The menu**: a party member's turn opens the menu exactly as a full gauge does (`btlui_queueMenuUnit`), so the
@@ -126,11 +126,20 @@ The real FF9 turn cycle is longer than a gauge's fill (the menu, the queue, the 
 measured statuses lasting about half as many turns in ATB play. That is real time, which CTB takes out; the counts
 stay one fill a turn, and balance for turn-based play is set by the scales in `ctb_core.c` (§16).
 
-**Damage and healing over time**, once a turn: Poison and Venom at the end of the victim's turn, Regen (and
-Auto-Regen) at its start, each the amount FF9's ticks (maxHP/16 every `tickScale * base` of their timer,
-`btl_initDotTimer`) would give in one turn's fill at the unit's stats, rounded (at least 1), times the balance scale:
-Poison `maxHP * (60 - Spd) / (16 * Spr)` (8.75% at 25/25), Venom half that to HP and MP, Regen
-`maxHP * (60 - Spd) / (16 * (60 - Spr))` (6.25% at 25/25). One number a turn; Poison and Venom can KO, as in FF9.
+**Damage and healing over time**: each has a per-turn amount, what FF9's ticks (maxHP/16 every `tickScale * base` of
+their timer, `btl_initDotTimer`) would give in one turn's fill at the unit's stats, rounded (at least 1), times the
+balance scale: Poison `maxHP * (60 - Spd) / (16 * Spr)` (8.75% at 25/25), Venom half that to HP and MP, Regen
+`maxHP * (60 - Spd) / (16 * (60 - Spr))` (6.25% at 25/25).
+- **Poison and Venom**: that amount at the end of the victim's own turn (FFX's timing, lost turns too); they can KO,
+  as in FF9.
+- **Regen** (and Auto-Regen), as FFX's: at the start of *every* unit's turn, the share of the per-turn amount that
+  the time passed since the last turn makes in the regen'd unit's own rank-3 turn (`ctb_regen_share`; Haste doubles
+  the rate and Slow halves it, as FF9's timers run at the gauge's speed). Fractions of an HP carry to the next turn,
+  so over a turn of its own the unit gets the per-turn amount exactly, in small heals after each turn instead of one
+  in five or more. FFX's formula is `ticks passed * maxHP / 256 + 100`; the time part is about FF9's rate already
+  (6.25% a turn at 25/25), and the flat +100 is left out: FF9 hands Regen out early, at a few hundred max HP. No
+  heal while KO, Petrified, Stopped or in the air; time without Regen counts for nothing. The status still lasts its
+  count of the unit's own turns.
 
 The other statuses:
 - **Sleep, Freeze**: the turn comes and is lost (rank-3 delay); a physical hit wakes / shatters as in FF9.

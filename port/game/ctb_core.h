@@ -44,6 +44,10 @@ int ctb_turns(int32_t timer, int32_t maxAtb, int bit);
 /* Poison, Venom and Regen once a turn: what FF9's ticks (max / 16 each, every tickScale * base of the timer) take or
  * give in one turn's fill, times the balance scale (bit 1 Venom, 16 Poison, 18 Regen); at least 1 */
 int ctb_dot(int max, int32_t maxAtb, int tickScale, int base, int bit);
+/* Regen at the start of every unit's turn (FFX's): the share of its per-turn amount (ctb_dot) that the time passed
+ * since the last turn makes, in its own turn's time (turnTime: its rank-3 delay, Haste and Slow in). frac keeps the
+ * rest, under half an HP either way (1/65536ths) for the next, so the total over a turn is the per-turn amount exactly. */
+int ctb_regen_share(int perTurn, int32_t elapsed, int32_t turnTime, int32_t *frac);
 
 /* Run's rolls of FF9's escape chance: as many as the L1+R1 hold would have made in a rank-1 delay at the normal
  * battle speed (one roll every hold + 1 vsyncs, the gauge filling atbSpeed a vsync: the release's own constants,
