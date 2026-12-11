@@ -62,6 +62,7 @@ static struct {
     long zero_at;   /* the vsync of the last of them */
     int32_t regen_t;     /* Regen: the time passed since the last turn began (counter points) */
     int32_t regen_frac; /* and the fraction of an HP it carries (ctb_regen_share) */
+    s16 timers[16];      /* its status timers as CTB last left them (in turns): another value is FF9's, just set */
 } st[CTB_UNITS];
 
 static BtlUnit *cur;   /* the unit whose turn it is */
@@ -192,6 +193,7 @@ static void sync(void) {
             st[i].mirror = u->atb;
             st[i].pending = -1, st[i].turned = 0, st[i].party_since = 0, st[i].zeros = 0;
             st[i].regen_t = 0, st[i].regen_frac = 0;
+            for (int k = 0; k < 16; k++) st[i].timers[k] = INT16_MIN; /* (any timed status it came with: FF9's timer) */
             if (log_on())
                 port_log("ctb: unit %d enters: flags %08x (targetable %d hidden %d atb active %d) atbSpeed %d hp %d status %08x\n", i,
                          (unsigned)u->flags, (u->flags & BTL_UNIT_TARGETABLE) != 0, (u->flags & BTL_UNIT_HIDDEN) != 0,
@@ -202,16 +204,26 @@ static void sync(void) {
         if ((was ^ now) & (NO_TURN | LOST_TURN | BTL_STATUS_HASTE | BTL_STATUS_SLOW | BTL_STATUS_JUMP)) disturbed = 1;
         if ((was & BTL_STATUS_KO) && !(now & BTL_STATUS_KO)) st[i].counter = ctb_delay(m, 3, 0, 0); /* (revived: a normal turn's wait) */
         if (added & BTL_STATUS_SLOW) st[i].counter *= 2;                        /* (FFX: Slow doubles the wait) */
+        if (added & BTL_STATUS_HASTE) st[i].counter /= 2;                       /* (FFX: Haste halves it) */
         /* (a timed status lands: FF9's timer for it made its whole number of turns, kept as turns - 1 in the timer, so
          * it ends at the end of its last turn (the timer below 0) and the Doom/Gradual Petrify number, timer * 10 /
-         * countdownStep + 1, shows the turns left) */
+         * countdownStep + 1, shows the turns left. Cast again on a unit that has it, btl_addStatus sets FF9's timer
+         * afresh without a new status bit: a timer CTB didn't leave there is that, made turns the same way) */
         for (int k = 0; k < 16; k++) {
             u32 bit = BTL_STATUS_POISON << k;
-            if (!(added & bit & (BTL_STATUS_TIMED | BTL_STATUS_JUMP))) continue;
+            if (bit == BTL_STATUS_JUMP) {
+                if (added & bit) {
+                    int n = ctb_turns(u->statusTimers[k], m, 16 + k);
+                    if (log_on()) port_log("ctb: unit %d status bit %d lands: %d turns\n", i, 16 + k, n);
+                    st[i].air = (u8)(n > 255 ? 255 : n);
+                }
+                continue;
+            }
+            if (!(now & bit & BTL_STATUS_TIMED)) continue;
+            if (!(added & bit) && u->statusTimers[k] == st[i].timers[k]) continue;
             int n = ctb_turns(u->statusTimers[k], m, 16 + k);
-            if (log_on()) port_log("ctb: unit %d status bit %d lands: %d turns\n", i, 16 + k, n);
-            if (bit == BTL_STATUS_JUMP) st[i].air = (u8)(n > 255 ? 255 : n);
-            else u->statusTimers[k] = (s16)(n - 1);
+            if (log_on()) port_log("ctb: unit %d status bit %d %s: %d turns\n", i, 16 + k, added & bit ? "lands" : "cast again", n);
+            st[i].timers[k] = u->statusTimers[k] = (s16)(n - 1);
         }
         if (now & (BTL_STATUS_DOOM | BTL_STATUS_GRADUAL_PETRIFY)) u->countdownStep = 10;
         st[i].status = now;
@@ -387,6 +399,8 @@ static void status_turn(BtlUnit *u) {
     for (int i = 0; i < 16; i++) {
         u32 bit = BTL_STATUS_POISON << i;
         if (!(u->status & bit & BTL_STATUS_TIMED) || bit == BTL_STATUS_JUMP) continue;
+        int k = idx(u);
+        if (k >= 0 && k < CTB_UNITS) st[k].timers[i] = (s16)(u->statusTimers[i] - 1);
         if (--u->statusTimers[i] >= 0) continue;
         if (bit == BTL_STATUS_GRADUAL_PETRIFY) {
             if (!o0b_btl_isCmdPending(u->koCmd) && o0b_btl_addStatus(u, BTL_STATUS_PETRIFY) != 2) {

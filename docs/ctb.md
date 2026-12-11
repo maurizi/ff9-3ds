@@ -97,7 +97,11 @@ FF9 sets each timed status's timer when it lands (`btl_addStatus`, btl_status.c:
 Slow. **CTB counts every status in its victim's own turns, exactly**: when a status lands, FF9's timer for that unit
 (its scale, Spirit and Speed) is made a whole number of turns, `timer / (maxAtb / 4)` rounded (at least 1, times
 the status's balance scale: `ctb_core.c`), and it goes down by exactly one at the end of each of the unit's own turns
-(lost turns included, airborne Jump turns excluded). Spirit and Speed keep their roles; the count is exact.
+(lost turns included, airborne Jump turns excluded). Spirit and Speed keep their roles; the count is exact. A status cast again on a unit that has it starts
+over, as FF9's does (`btl_addStatus` sets its timer afresh; FFX's misses instead): CTB sees a timer it didn't leave
+there and makes it turns the same way. Doom, Gradual Petrify and the untimed ones don't start over (FF9 skips them).
+**Haste** halves the wait to the unit's next turn when it lands (FFX's: the turn comes sooner at once), as Slow
+doubles it.
 
 Durations, from the timer's scale on the disc (battle status table, `BTL_COMMON_STATUS_INFO`) and the formulas in
 `btl_addStatus`, in the victim's turns:
