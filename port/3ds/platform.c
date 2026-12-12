@@ -326,6 +326,10 @@ void plat_wait_frame(void) {
               if (ctr_bg_replays != r0 || ctr_bg_records != k0)
                   port_log("background runs: %u drawn from their copies, %u kept anew\n", ctr_bg_replays - r0, ctr_bg_records - k0);
               r0 = ctr_bg_replays, k0 = ctr_bg_records; }
+            { extern unsigned ctr_top_replays, ctr_top_records; static unsigned r0, k0;
+              if (ctr_top_replays != r0 || ctr_top_records != k0)
+                  port_log("top screen's list: %u drawn from its copy, %u kept anew\n", ctr_top_replays - r0, ctr_top_records - k0);
+              r0 = ctr_top_replays, k0 = ctr_top_records; }
             { static unsigned long long p0, hd0;
               port_log("presents %u ms, the bottom screen's and battle's UI %u ms of the beat\n", (unsigned)((ctr_present_us - p0) / 1000), (unsigned)((ctr_hud_us - hd0) / 1000));
               p0 = ctr_present_us, hd0 = ctr_hud_us; }

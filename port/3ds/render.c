@@ -1053,6 +1053,7 @@ static inline unsigned run_room(void) {
     return r > 0 ? (unsigned)r : 0;
 }
 static int cur_ordered;
+static int top_ui_side; /* (top_ui_draw: the top screen's list did more than draw its triangles: not kept) */
 unsigned ctr_run_reorders;
 
 static void add_batch(int kind, int abr, int eyes, const u16 sc[4], C3D_Tex *tex, unsigned first, unsigned n);
@@ -1903,6 +1904,7 @@ static void readback_cells(int cx0, int cy0, int cx1, int cy1) {
 /* gpu.c: a fill (ClearImage, a GP0 fill command): drawn by the GPU too, so the cells it covers stay current there */
 void psx_vram_filled(int x, int y, int w, int h, unsigned int rgb15) {
     psx_gpu_sync();
+    top_ui_side |= ui_mode == 2;
     if (w <= 0 || h <= 0) return;
     int x1 = x + w > VW ? VW : x + w, y1 = y + h > VH ? VH : y + h;
     gpu_draws(x, y, x1, y1); /* (its partly covered cells must be current in the mirror first) */
@@ -4322,6 +4324,7 @@ PORT_HOT_PRIM static int button_icon(const Gp0Mode *m, int u, int v, int w, int 
 
 /* the icon drawn for it: the sprite's rectangle, the glyph centred on it */
 static void draw_big(const Gp0Mode *m, const Gp0Vtx *v, int x, int y, int w, int h, int k) {
+    top_ui_side |= ui_mode == 2;
     if (!big_made[k]) gpu_quiet(), make_button_big(k);
     const int W = big_w[k], H = big_h[k], x0 = x + ((w - W) >> 1), y0 = y + ((h - H) >> 1);
     Vtx t[6];
@@ -4331,6 +4334,7 @@ static void draw_big(const Gp0Mode *m, const Gp0Vtx *v, int x, int y, int w, int
 
 /* a d-pad (k BIG_PAD) or an arrow over one (BIG_ARM + 0-3: up, down, left, right), whichever comes first */
 static int draw_dpad(const Gp0Mode *m, const Gp0Vtx *v, int w, int h, int k) {
+    top_ui_side |= ui_mode == 2;
     if (k == BIG_PAD) {
         u8 arms = 0; /* (its arrows already drawn: their arms) */
         for (int i = 0; i < n_arm; i++)
@@ -4811,6 +4815,7 @@ static void r_line(const Gp0Mode *m, const Gp0Vtx *a, const Gp0Vtx *b) {
  * goes: copied in the mirror, each eye's from its own, and the destination left the GPU's (read back if the CPU reads
  * it). Else the CPU copies it in the shadow, as before (a readback of the source first) */
 static int r_copy(int sx, int sy, int dx, int dy, int w, int h) {
+    top_ui_side |= ui_mode == 2;
     if (!(sx + w <= dx || dx + w <= sx || sy + h <= dy || dy + h <= sy)) return 0;
     if (!gpu_owned(sx, sy, sx + w, sy + h)) return 0;
     int cx0, cy0, cx1, cy1; /* (the source current in the mirror: cells the CPU wrote since) */
@@ -5327,6 +5332,7 @@ void psx_gpu_ot_begin(const u32 *ot) {
 }
 
 static void note_hand(int x, int y) {
+    top_ui_side |= ui_mode == 2;
     int k = ui_mode ? ui_list_layer : -1;
     int ox = ui_ox, oy = ui_oy;
     if (k < 0 && menu_state == 3) {
@@ -5639,6 +5645,7 @@ static int bottom_layer(const PsxDisplayInfo *d) {
 /* ---- the top screen's UI list: the port's own drawing (menus' detail views: port/game/field_hud.c), built with the
  * game's window and text code as the bottom screen's, decoded onto the top screen after its scene each present ---- */
 static u32 *top_ui_head;
+unsigned ctr_top_replays, ctr_top_records; /* (the heartbeat's: top_ui_draw) */
 static const void *top_ui_buf;
 static unsigned top_ui_size;
 void ctr_top_ui(unsigned *head, const void *buf, unsigned size) {
@@ -5646,6 +5653,111 @@ void ctr_top_ui(unsigned *head, const void *buf, unsigned size) {
     top_ui_head = (u32 *)head;
     top_ui_buf = buf;
     top_ui_size = size;
+}
+
+/* The top screen's list drawn again as it was (as a background run, bg_memo). A menu's detail view (the item list's,
+ * the Equip screen's) is the same words frame after frame while nothing in it changes, and each of its primitives (a
+ * letter each) costs its packet's decoding, a texture lookup and its batch: on an Old 3DS 2.6 ms of every frame of the
+ * item list, which ran at 96% of full speed (the sound's queue ran dry, a stutter every few seconds). Its batches and
+ * vertices are kept as drawn, with a hash of its words (what was written of field_hud.c's buffer) and the drawing state
+ * it began with; while those are the same and its texture blocks are what they were (each checked as a lookup would,
+ * bg_memo_textures), it is drawn from the copy. A list that did anything else (a copy or fill in VRAM, the cursor's hand
+ * noted for touch, a button glyph made, a wait for the GPU) is drawn packet by packet every time. */
+int ctr_sw_topmemo = 1; /* (0: packet by packet always, for comparing) */
+static struct { const void *buf; const u32 *head; unsigned size; u32 hash; Gp0State st; BgMemo m; } top_memo;
+/* (the drawing state the list begins with, but its drawing area and offset: its first packet sets its own (field_hud.c
+ * top_hud), and the game's flip between its two buffers every frame left none of them the same as the frame before) */
+static Gp0State top_ui_state(void) {
+    Gp0State st = gp0_state;
+    st.area_x0 = st.area_y0 = st.area_x1 = st.area_y1 = st.ofs_x = st.ofs_y = 0;
+    return st;
+}
+static u32 top_ui_hash(void) {
+    u32 h = 0x811C9DC5u;
+    const u32 *w = (const u32 *)top_ui_buf;
+    for (unsigned i = 0; i < top_ui_size / 4; i++) h = (h ^ w[i]) * 0x01000193u;
+    return h;
+}
+static void top_ui_draw(void) {
+    void port_draw_ot_buffer(unsigned int *head, const void *buffer, unsigned int size);
+    BgMemo *m = &top_memo.m;
+    const u32 hash = top_ui_hash();
+    const Gp0State st = top_ui_state();
+    if (ctr_sw_topmemo && m->valid && top_memo.buf == top_ui_buf && top_memo.head == top_ui_head && top_memo.size == top_ui_size &&
+        top_memo.hash == hash && !memcmp(&top_memo.st, &st, sizeof st) && vb_used + m->nv + 64 <= vb_top &&
+        nbatches + (unsigned)m->nb + 2 <= MAX_BATCHES && bg_memo_textures(m)) {
+        Vtx *o = alloc_vtx(m->nv);
+        const unsigned at = (unsigned)(o - vb);
+        memcpy(o, m->v, m->nv * sizeof(Vtx));
+        const int saved_target = cur_target, saved_mask = cur_mask;
+        const u32 saved_pcol = cur_pcol;
+        for (int i = 0; i < m->nb; i++) {
+            const Batch *b = &m->b[i];
+            cur_target = b->target, cur_mask = b->mask, cur_ordered = b->ordered, cur_pcol = b->pcol;
+            add_batch(b->kind, b->abr, b->eyes, b->sc, b->tex, at + b->first, b->count);
+        }
+        cur_ordered = 0, cur_pcol = saved_pcol;
+        cur_target = saved_target, cur_mask = saved_mask;
+        for (int i = 0; i < m->nslots; i++) slot_used(m->slots[i].s, m->slots[i].mask);
+        for (int i = 0; i < m->nco; i++) { /* (texture_for's notes for slot_regroup, lookup by lookup) */
+            const int id = m->co[i] & 0x7FFF;
+            if ((m->co[i] & 0x8000) && co_last >= 0 && co_last != id && co[co_last][id] < 0xFFFF) co[co_last][id]++;
+            co_last = id;
+        }
+        ctr_top_replays++;
+        return;
+    }
+    /* drawn packet by packet, and kept */
+    m->valid = 0;
+    top_memo.buf = top_ui_buf, top_memo.head = top_ui_head, top_memo.size = top_ui_size, top_memo.hash = hash;
+    top_memo.st = st;
+    run_flush();
+    const unsigned v0 = vb_used, nb0 = nbatches, sub0 = nsubmits, ser0 = frame_serial, gen0 = gen_counter;
+    bg_rec_on = 1, bg_rec_nslots = 0, bg_rec_nco = 0;
+    top_ui_side = 0;
+    port_draw_ot_buffer((unsigned *)top_ui_head, top_ui_buf, top_ui_size);
+    run_flush();
+    const int rec = bg_rec_on;
+    bg_rec_on = 0;
+    if (!ctr_sw_topmemo || rec != 1 || top_ui_side || nsubmits != sub0 || frame_serial != ser0 || gen_counter != gen0 ||
+        nbatches < nb0 || vb_used <= v0 || nbatches - nb0 > BG_MEMO_BATCHES || (nb0 && batches[nb0 - 1].target == 3))
+        return;
+    for (unsigned i = nb0; i < nbatches; i++) {
+        const Batch *b = &batches[i];
+        if (b->target != 3 || b->first < v0 || b->first + b->count > vb_used || (b->tex && !is_slot_tex(b->tex) && !is_fixed_tex(b->tex)))
+            return;
+    }
+    const unsigned nv = vb_used - v0;
+    if (m->vcap < nv) {
+        free(m->v);
+        m->v = malloc(nv * sizeof(Vtx)), m->vcap = m->v ? nv : 0;
+        if (!m->v) return;
+    }
+    memcpy(m->v, vb + v0, nv * sizeof(Vtx));
+    m->nv = nv, m->nb = 0;
+    for (unsigned i = nb0; i < nbatches; i++) m->b[m->nb] = batches[i], m->b[m->nb++].first -= v0;
+    unsigned nblk = 0;
+    for (int i = 0; i < bg_rec_nslots; i++) nblk += (unsigned)__builtin_popcountll(bg_rec_slots[i].mask);
+    BgSlot *sl = realloc(m->slots, sizeof(BgSlot) * (size_t)(bg_rec_nslots ? bg_rec_nslots : 1));
+    if (sl) m->slots = sl;
+    u32 *hs = realloc(m->hashes, sizeof(u32) * 2 * (nblk ? nblk : 1));
+    if (hs) m->hashes = hs;
+    if (!sl || !hs) return;
+    for (int i = 0; i < bg_rec_nslots; i++) { /* (each slot and block as they are now the list has drawn) */
+        sl[i] = bg_rec_slots[i];
+        sl[i].ver = sl[i].s->ver;
+        for (u64 q = sl[i].mask; q; q &= q - 1, hs += 2) {
+            const int b = __builtin_ctzll(q);
+            hs[0] = sl[i].s->hash[b], hs[1] = sl[i].s->chash[b];
+        }
+    }
+    m->nslots = bg_rec_nslots;
+    u16 *cs = realloc(m->co, sizeof(u16) * (size_t)(bg_rec_nco ? bg_rec_nco : 1));
+    if (!cs) return;
+    m->co = cs, m->nco = bg_rec_nco;
+    memcpy(cs, bg_rec_co, sizeof(u16) * (size_t)bg_rec_nco);
+    m->valid = 1;
+    ctr_top_records++;
 }
 
 /* ---- images of the port's own on the bottom screen (the field screen's portraits: port/game/field_hud.c) ---- */
@@ -5685,8 +5797,15 @@ void ctr_hud_image(int slot, u32 key, const u16 *clut, const u8 *pix, int w, int
  * to front and drawn over the top screen's scene, under its panels. */
 #define MODEL_TEXS 12
 #define MODEL_TRIS 4096
+/* A model's textures, three slots each (model_view.c: the body's two, its weapon's). The body's two are halves of one
+ * 512x256 texture, kept in its first slot's C3D_Tex: drawn back to front, the body's triangles switch between them all
+ * the time, and each switch was a draw of its own (some 130 draws of 2 or 3 triangles a frame for the Ability screen's
+ * model: 4 ms of an Old 3DS's present, now 1.3). model_tex_ok is per slot as model_view.c fills them; model_tex_made
+ * per C3D_Tex. */
 static C3D_Tex model_tex[MODEL_TEXS];
-static int model_tex_ok[MODEL_TEXS];
+static int model_tex_ok[MODEL_TEXS], model_tex_made[MODEL_TEXS];
+static inline int model_tex_of(int slot) { return slot % 3 == 1 ? slot - 1 : slot; } /* (the C3D_Tex a slot is in) */
+static inline int model_tex_u0(int slot) { return slot % 3 == 1 ? 256 : 0; }        /* (and where across it) */
 static struct { float x[3], y[3], z, u[3], v[3], par[3]; u8 tex; } model_tri[MODEL_TRIS];
 static int n_model_tris;
 static u16 model_order[MODEL_TRIS];
@@ -5700,8 +5819,10 @@ static unsigned model_idle;
 unsigned ctr_model_generation(void) { psx_gpu_sync(); return model_gen; }
 /* (called by frame_begin once the GPU has finished what was sent: no draw can still read them) */
 static void model_tex_free(void) {
-    for (int i = 0; i < MODEL_TEXS; i++)
-        if (model_tex_ok[i]) C3D_TexDelete(&model_tex[i]), model_tex_ok[i] = 0;
+    for (int i = 0; i < MODEL_TEXS; i++) {
+        if (model_tex_made[i]) C3D_TexDelete(&model_tex[i]), model_tex_made[i] = 0;
+        model_tex_ok[i] = 0;
+    }
     model_gen++;
     model_free_pending = 0;
     slots_held_at = -1; /* (the cache may grow again) */
@@ -5711,18 +5832,20 @@ void ctr_model_texture(int slot, const u32 *rgba) { psx_gpu_sync(); /* rgba: 256
     trace("model_texture", slot, 0);
     if (slot < 0 || slot >= MODEL_TEXS) return;
     model_idle = 0;
-    if (!model_tex_ok[slot]) {
+    const int t = model_tex_of(slot), u0 = model_tex_u0(slot), tw = slot % 3 == 2 ? 256 : 512;
+    if (!model_tex_made[t]) {
         gpu_quiet(); /* (the slots given up may be in this frame's draws) */
-        while (linearSpaceFree() < 256 * 256 * 4 + SLOT_RESERVE && slot_shrink()) {}
-        if (!C3D_TexInit(&model_tex[slot], 256, 256, GPU_RGBA8)) { port_log("model view: no memory for texture %d\n", slot); return; }
-        C3D_TexSetFilter(&model_tex[slot], GPU_LINEAR, GPU_NEAREST);
-        model_tex_ok[slot] = 1;
+        while (linearSpaceFree() < (u32)tw * 256 * 4 + SLOT_RESERVE && slot_shrink()) {}
+        if (!C3D_TexInit(&model_tex[t], (u16)tw, 256, GPU_RGBA8)) { port_log("model view: no memory for texture %d\n", slot); return; }
+        C3D_TexSetFilter(&model_tex[t], GPU_LINEAR, GPU_NEAREST);
+        model_tex_made[t] = 1;
     }
+    model_tex_ok[slot] = 1;
     gpu_quiet();
-    u32 *dst = model_tex[slot].data;
+    u32 *dst = model_tex[t].data;
     for (int y = 0; y < 256; y++)
-        for (int x = 0; x < 256; x++) dst[tiled(x, y, 256)] = rgba[y * 256 + x];
-    mark_dirty(dst, 256 * 256 * 4);
+        for (int x = 0; x < 256; x++) dst[tiled(u0 + x, y, tw)] = rgba[y * 256 + x];
+    mark_dirty(dst, (size_t)tw * 256 * 4);
 }
 
 void ctr_model_begin(void) { psx_gpu_sync(); n_model_tris = 0; }
@@ -5734,14 +5857,34 @@ void ctr_model_tri(int tex, const float *x, const float *y, const float *z, cons
     psx_gpu_sync();
     if (n_model_tris == MODEL_TRIS || tex < 0 || tex >= MODEL_TEXS || !model_tex_ok[tex]) return;
     typeof(model_tri[0]) *t = &model_tri[n_model_tris++];
-    for (int k = 0; k < 3; k++) t->x[k] = x[k], t->y[k] = y[k], t->u[k] = u[k], t->v[k] = v[k], t->par[k] = par[k];
+    const float u0 = (float)model_tex_u0(tex);
+    for (int k = 0; k < 3; k++) t->x[k] = x[k], t->y[k] = y[k], t->u[k] = u0 + u[k], t->v[k] = v[k], t->par[k] = par[k];
     t->z = z[0] + z[1] + z[2];
-    t->tex = (u8)tex;
+    t->tex = (u8)model_tex_of(tex);
 }
 
-static int model_far_first(const void *a, const void *b) {
-    float za = model_tri[*(const u16 *)a].z, zb = model_tri[*(const u16 *)b].z;
-    return za < zb ? 1 : za > zb ? -1 : 0;
+/* model_order: the triangles far first (larger z first), by a radix sort of their depths' bits, 8 at a time (linear:
+ * a qsort through a comparison of floats read by index, some 1,500 triangles a frame for a menu's model, cost more) */
+static void model_sort(void) {
+    static u32 key[MODEL_TRIS];
+    static u16 tmp[MODEL_TRIS];
+    const int n = n_model_tris;
+    for (int i = 0; i < n; i++) {
+        union { float f; u32 u; } b = {model_tri[i].z};
+        const u32 k = b.u & 0x80000000u ? ~b.u : b.u | 0x80000000u; /* (ascending as the floats) */
+        key[i] = ~k;                                                /* (far first: descending) */
+        model_order[i] = (u16)i;
+    }
+    u16 *src = model_order, *dst = tmp;
+    for (int shift = 0; shift < 32; shift += 8) {
+        unsigned count[257] = {0};
+        for (int i = 0; i < n; i++) count[(key[src[i]] >> shift & 0xFF) + 1]++;
+        if (count[(key[src[0]] >> shift & 0xFF) + 1] == (unsigned)n) continue; /* (all alike in these bits) */
+        for (int b = 0; b < 256; b++) count[b + 1] += count[b];
+        for (int i = 0; i < n; i++) dst[count[key[src[i]] >> shift & 0xFF]++] = src[i];
+        u16 *t = src; src = dst, dst = t;
+    }
+    if (src != model_order) memcpy(model_order, src, (size_t)n * sizeof *model_order);
 }
 
 static void draw_models(int eye) {
@@ -5753,10 +5896,7 @@ static void draw_models(int eye) {
     set_tev(K_TEX);
     set_blend(NO_BLEND, 0);
     C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
-    if (eye == 0 || !stereo_on) {
-        for (int i = 0; i < n_model_tris; i++) model_order[i] = (u16)i;
-        qsort(model_order, (size_t)n_model_tris, sizeof *model_order, model_far_first);
-    }
+    if (eye == 0 || !stereo_on) model_sort();
     float side = stereo_on ? (eye ? 0.5f : -0.5f) * osGet3DSliderState() : 0.0f;
     int tex = -1;
     Vtx *run = NULL;
@@ -6273,7 +6413,7 @@ void ctr_present(long frame) {
          * every fourth VBlank on the Old 3DS) */
         const int kept_cache = n_ui_cache;
         n_ui_cache = 0;
-        port_draw_ot_buffer((unsigned *)top_ui_head, top_ui_buf, top_ui_size);
+        top_ui_draw();
         n_ui_cache = kept_cache;
         submit();
         ui_mode = 0;

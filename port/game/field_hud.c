@@ -1698,5 +1698,6 @@ static void top_hud(void) {
     g_ot = saved_ot;
     g_primPtr = saved_prim;
     if (used > sizeof top_mem) port_fatal("top screen UI: packet buffer overrun");
-    if (drew) ctr_top_ui((unsigned *)&ot[OTN - 1], top_mem, sizeof top_mem);
+    /* (the part written: the renderer keeps the list's drawing while these words are the same, top_ui_draw) */
+    if (drew) ctr_top_ui((unsigned *)&ot[OTN - 1], top_mem, used);
 }
