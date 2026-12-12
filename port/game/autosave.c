@@ -65,17 +65,36 @@ static void location_now(SaveLocation *l) {
     }
 }
 
-static void write_file(void) {
-    file.sum = sum_of(&file);
+/* The file written by the platform's I/O thread where there is one (plat_io_async: the 3DS's), from a copy: its open,
+ * write and close waited for the card on the game's thread, the frame a field gives control some 140 ms long on an Old
+ * 3DS (the sound's queue ran dry: a stutter after each field's walk in). One the thread is busy for (a disc read ahead)
+ * is written at a later frame (write_due, port_autosave_step). */
+int plat_io_async(void (*fn)(void *), void *arg);
+int plat_io_busy(void);
+static AutoSave wfile;
+static int write_due;
+static void write_job(void *unused) {
+    (void)unused;
     char p[256];
     plat_mkdir(plat_save_dir());
     path(p, sizeof p);
     void *f = fopen(p, "wb");
-    if (!f) { port_log("autosave: can't write %s\n", p); return; }
-    int ok = fwrite(&file, 1, sizeof file, f) == sizeof file;
+    if (!f) { port_log("autosave: can't write %s\n", p); have = 0; return; }
+    int ok = fwrite(&wfile, 1, sizeof wfile, f) == sizeof wfile;
     if (fclose(f) != 0) ok = 0;
     have = ok;
     if (!ok) port_log("autosave: short write to %s\n", p);
+}
+static void write_now(void) {
+    if (plat_io_busy()) { write_due = 1; return; }
+    write_due = 0;
+    wfile = file;
+    if (!plat_io_async(write_job, NULL)) write_job(NULL); /* (no such thread: here) */
+}
+static void write_file(void) {
+    file.sum = sum_of(&file);
+    have = 1; /* (as good as written: the title's CONTINUE is offered from the copy in memory meanwhile) */
+    write_now();
 }
 
 #define SAVING_DRAWS 60 /* how many times the top screen's SAVING is drawn after an auto-save: two or three seconds of it,
@@ -184,6 +203,7 @@ void port_autosave_field(int field) {
 /* each game frame, before the scripts' objects run (field_hud.c evt_updateObjects): the world map reached */
 void port_autosave_step(void) {
     int mode = g_gameState->mode;
+    if (write_due) write_now();
     if (music_due && mode == GS_MODE_FIELD) start_music();
     if (pending) { /* (the field's save: once the player has had control there a moment; gone on leaving it first) */
         if (mode != GS_MODE_FIELD || g_gameState->gameData->fieldId != pend.data.state.fieldId)
