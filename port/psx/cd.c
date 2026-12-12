@@ -222,6 +222,7 @@ static long ra_next_at = -1, ra_next_len;
 static int pf_fd = -1, pf_failed;
 __attribute__((weak)) int plat_io_async(void (*fn)(void *), void *arg) { (void)fn; (void)arg; return 0; }
 __attribute__((weak)) void plat_io_wait(void) {}
+int plat_io_busy(void); /* (below, weak) */
 static void prefetch_job(void *unused) {
     (void)unused;
     long got = 0;
@@ -236,7 +237,11 @@ static void prefetch_job(void *unused) {
 static void prefetch(long at) {
     if (ra_next_at == at || pf_failed) return;
     for (int i = 0; i < RA_N; i++) if (ra_c[i].buf && ra_c[i].blk == at / RA_BYTES) return; /* (kept already) */
-    plat_io_wait(); /* (one in flight at most: an older one, not taken) */
+    /* (one in flight at most. An older one still on its way is not waited for: the game's thread waited 20 to 40 ms for
+     * it (a field's load on an Old 3DS, and the sound's queue ran dry), where nothing is needed yet. pack_ready asks for
+     * this block again when a sector in it is, and the drive delivers nothing until it is in, as one seeking) */
+    if (plat_io_busy()) return;
+    plat_io_wait();
     if (!ra_next && !(ra_next = malloc(RA_BYTES))) { pf_failed = 1; return; }
     if (pf_fd < 0 && (pf_fd = open(pack_path, O_RDONLY)) < 0) { pf_failed = 1; return; }
     ra_next_at = at, ra_next_len = 0;
