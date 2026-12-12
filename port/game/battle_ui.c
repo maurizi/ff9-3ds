@@ -667,7 +667,19 @@ void o0b_btlui_listInput(void) {
     }
     if (k != TAP_NONE && k != TAP_LIST && k != TAP_LIST_BACK) tap_kind = TAP_NONE;
     int was = w ? w->list.top + w->list.cursor : 0;
+    /* (a press toward no listed row is not passed on: the game would move onto a blank row past the last listed one,
+     * with its cursor sound, and keep_on_listed move it back: a sound for no move, at the bottom only, as the first
+     * rows are usually listed. Up and L1 past the first listed row likewise) */
+    u32 pad = g_padRepeat;
+    if (w && w->list.scroll == 0 && g_btlUi->windows[2] == w && w->state == 3 && g_btluiList.cmd) {
+        int before = 0, after = 0;
+        for (int i = 0; i < w->list.count; i++)
+            if (i != was && listed(i)) { if (i < was) before = 1; else after = 1; }
+        if (!before) g_padRepeat &= ~(u32)(PAD_UP | BTN_L1);
+        if (!after) g_padRepeat &= ~(u32)(PAD_DOWN | BTN_R1);
+    }
     o0b_btlui_listInput_game();
+    g_padRepeat = pad;
     if (w && g_btlUi->windows[2] == w && w->state == 3 && g_btluiList.cmd) keep_on_listed(&w->list, was);
 }
 
