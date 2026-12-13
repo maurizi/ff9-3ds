@@ -421,6 +421,20 @@ void psx_wide_env(void) {
     if (psx_wide_direct) direct_apply(); /* (the frame begun: its plane, the PS1's state as it was until set again) */
 }
 
+/* every plane's margins black (the encounter swirl: field_wide.c) */
+void psx_wide_margins_black(void) {
+    if (!psx_wide_on) return;
+    for (int k = 0; k < WIDE_PLANES; k++) {
+        if (!plane[k].used) continue;
+        const int top = (WIDE_H - plane[k].h) / 2, bottom = top + plane[k].h;
+        psx_wide_ops->fill(k, 0, 0, WIDE_X, WIDE_H, 0);
+        psx_wide_ops->fill(k, WIDE_X + plane[k].w, 0, WIDE_W - WIDE_X - plane[k].w, WIDE_H, 0);
+        if (top > 0) psx_wide_ops->fill(k, WIDE_X, 0, plane[k].w, top, 0);
+        if (bottom < WIDE_H) psx_wide_ops->fill(k, WIDE_X, bottom, plane[k].w, WIDE_H - bottom, 0);
+        plane[k].drawn = tick;
+    }
+}
+
 /* ---- VRAM written outside the decoder ----------------------------------------------------------------------- */
 void psx_wide_fill(int x, int y, int w, int h, unsigned short c) {
     int r[4];

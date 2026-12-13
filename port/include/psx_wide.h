@@ -30,6 +30,7 @@ extern int psx_wide_direct;
 void psx_wide_cmd(int which);
 /* an untextured primitive's vertices (plane coordinates) across the whole area: spread across the plane */
 void psx_wide_spread(int *x, int *y, int n);
+void psx_wide_margins_black(void); /* (every plane's margins black: the encounter swirl) */
 /* (textured: an upright rectangle exactly the frame's width or height alone, stretched; not a frame's own pixels) */
 void psx_wide_spread_t(int *x, int *y, int n, int textured);
 /* direct: the PS1's drawing area (x0, y0, x1, y1 inclusive) and offset, gp0_state holding the plane's */

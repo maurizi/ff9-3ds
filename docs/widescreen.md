@@ -116,7 +116,11 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   streaks, a few single frames. On the 3DS, drawn wide, texture_for_drawn took gp0_state's area (the plane's) for the
   PS1's: the other frame's pages overlapped it, and the grab read a stale copy, in bands (Doomsday, wide only): now
   psx_wide_area. Old 3DS: the wide world map battle 2005 ms a beat; Doomsday's spell, short of full speed sharp too, at
-  its heaviest beats 2251 / 2087 sharp and 2479 / 2194 / 2163 wide. Not yet: scripted reveals
+  its heaviest beats 2251 / 2087 sharp and 2479 / 2194 / 2163 wide.
+- 2026-12-13: the encounter swirl (swirl_update, boosters.c's wrapper) copies the frame on screen into the next and
+  turns it over the PS1's 320 columns; the copy carried the margins along unturned, the world map frozen beside it
+  (and blocky sky from its blur). While it runs wide every plane's margins are black (psx_wide_margins_black): it ends
+  in black. Host and Azahar, disc 1's world map encounter. Not yet: scripted reveals
   (actors placed or walking in the margins: Memoria's list), script-set screen viewports (field 2220's BGVPORT).
 
 ## Design

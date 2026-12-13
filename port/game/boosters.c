@@ -49,7 +49,14 @@ void port_fast_end(void) {
  * out to black over that many draws (cut short too, a bright speck stayed up while the battle loaded). */
 #define SWIRL_FAST_END 0x58
 s32 swirl_update_game(s16 startX, s16 startY);
+/* Drawn wide, its margins are black while it runs: it copies the frame on screen into the next and turns it over the
+ * PS1's 320 columns, the copy carrying the margins along unturned (the world or field frozen beside it; it ends in
+ * black). */
+void psx_wide_margins_black(void);
+void psx_gpu_sync(void);
+extern int psx_wide_on;
 s32 swirl_update(s16 startX, s16 startY) {
+    if (psx_wide_on) psx_gpu_sync(), psx_wide_margins_black();
     s32 done = swirl_update_game(startX, startY);
     for (int i = 0; i < 3 && port_fast_on() && g_swirlFrame > 1 && g_swirlFrame < SWIRL_FAST_END; i++) {
         if (g_swirlFrame >= g_swirlParams->fadeStart) {
