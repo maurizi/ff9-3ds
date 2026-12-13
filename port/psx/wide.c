@@ -111,6 +111,8 @@ static void pass_end(void) {
 /* an untextured primitive across the whole drawing area (a clear, a fade, a tint) across the plane: its vertices on the
  * area's edges moved to the plane's where those are the frame's. In plane coordinates: a the area as the PS1 has it,
  * shifted (exclusive), pa the plane's (inclusive, already extended) */
+/* an untextured primitive across the area spread across the plane; and an upright rectangle with an edge on the
+ * area's edge, that edge on the plane's (a battle's tint and flashes are tiles across the frame: 8 of 80x110) */
 static void spread_xy(int *x, int *y, int n, const int a[4], const int pa[4]) {
     int x0 = x[0], x1 = x[0], y0 = y[0], y1 = y[0];
     for (int i = 1; i < n; i++) {
@@ -119,10 +121,19 @@ static void spread_xy(int *x, int *y, int n, const int a[4], const int pa[4]) {
         if (y[i] < y0) y0 = y[i];
         if (y[i] > y1) y1 = y[i];
     }
-    if (x0 <= a[0] && x1 >= a[2])
-        for (int i = 0; i < n; i++) x[i] = x[i] == x0 ? pa[0] : x[i] == x1 ? pa[2] + 1 : x[i];
-    if (y0 <= a[1] && y1 >= a[3])
-        for (int i = 0; i < n; i++) y[i] = y[i] == y0 ? pa[1] : y[i] == y1 ? pa[3] + 1 : y[i];
+    int upright = n == 2;
+    if (n == 4) { /* (two x values and two y values: an upright rectangle as a quad) */
+        upright = 1;
+        for (int i = 0; i < 4; i++)
+            if ((x[i] != x0 && x[i] != x1) || (y[i] != y0 && y[i] != y1)) upright = 0;
+    }
+    const int whole_x = x0 <= a[0] && x1 >= a[2], whole_y = y0 <= a[1] && y1 >= a[3];
+    const int to_l = whole_x || (upright && x0 == a[0]), to_r = whole_x || (upright && (x1 == a[2] || x1 == a[2] - 1));
+    const int to_t = whole_y || (upright && y0 == a[1]), to_b = whole_y || (upright && (y1 == a[3] || y1 == a[3] - 1));
+    if (to_l || to_r)
+        for (int i = 0; i < n; i++) x[i] = to_l && x[i] == x0 ? pa[0] : to_r && x[i] == x1 ? pa[2] + 1 : x[i];
+    if (to_t || to_b)
+        for (int i = 0; i < n; i++) y[i] = to_t && y[i] == y0 ? pa[1] : to_b && y[i] == y1 ? pa[3] + 1 : y[i];
 }
 static void spread(Gp0Vtx *v, int n, const Gp0Mode *m) {
     if (m->textured) return;

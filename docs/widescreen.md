@@ -81,7 +81,14 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   five frames. Actors present as a field begins are left alone: in nine of Memoria's fields at the sweep's story
   values every margin actor was one (field 103's jump-rope girls: ordinary NPCs the PS1 shows once it scrolls).
   Exits (an actor vanishing in a margin) are logged only (FF9_WIDE_LOG=1 on the host); FF9_WIDE_HOLD_ALL=1 and
-  FF9_WIDE_TEST_BAR=N are host tests of the hold and the bar. Not yet: scripted reveals
+  FF9_WIDE_TEST_BAR=N are host tests of the hold and the bar.
+- 2026-12-13: battle effects. The sweep's 156 spells played wide on the host (a dump every 20 frames, each scored for
+  a seam at the PS1 frame's edges, plane columns 40 and 359): 46 had one. Most were washes and flashes made of upright
+  untextured rectangles across the frame (8 tiles of 80x110 and the like), each short of the whole area, so not
+  spread: an upright rectangle (a rect, or a quad of two x and two y values) with an edge on the area's edge now has
+  that edge on the plane's (wide.c spread_xy; projected polygons are left as they are). 46 -> 14 spells. Left: screen
+  grabs drawn back over the frame (ghosting, Doomsday's feedback blur, a summon's frozen picture), textured from VRAM,
+  which holds the PS1's 320 columns only. Not yet: scripted reveals
   (actors placed or walking in the margins: Memoria's list), script-set screen viewports (field 2220's BGVPORT).
 
 ## Design
