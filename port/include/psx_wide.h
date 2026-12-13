@@ -15,7 +15,7 @@
 #define WIDE_X ((WIDE_W - 320) / 2)
 #define WIDE_PLANES 2
 
-extern int psx_wide_on;   /* wanted: the port's (port_wide_update, each frame) */
+extern int psx_wide_on;   /* wanted now (port_wide_wanted, at each PutDrawEnv) */
 extern int psx_wide_pass; /* 1 + the plane a primitive is being drawn into (0: VRAM) */
 
 /* a backend's own planes (the PC's software renderer: buffers; the 3DS: render targets) */

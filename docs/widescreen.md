@@ -39,8 +39,9 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
 
 ## Status
 - 2026-12-12: battles are wide (TOP SCREEN: WIDE). PC host (`--dump`, `FF9_SET=sharp=2`, passed into the container
-  with `FF9DS_DOCKER_ARGS="-e FF9_SET=sharp=2"`) and the 3DS (Azahar: battle 336 at full speed). Not yet: the
-  fixed-width battle effects, the world map, fields; the 3DS's fast paths (poly1, sprite16, chains, background runs)
+  with `FF9DS_DOCKER_ARGS="-e FF9_SET=sharp=2"`) and the 3DS (Azahar: battle 336 at full speed). The world map:
+  its block rectangles and the port's face cull widened (world_faces.c); seen in Azahar (on the host the displayed
+  buffer there is the navigation map). Not yet: the fixed-width battle effects, fields; the 3DS's fast paths (poly1, sprite16, chains, background runs)
   are off while wide, to be put back for the wide pass.
 
 ## Design

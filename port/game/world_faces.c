@@ -13,6 +13,7 @@
 #include "ovl_0c.h"
 #include "port_hw.h"
 #include "native_mesh.h"
+#include "psx_wide.h"
 #include <stdint.h>
 
 extern u32 g_worldVtxFogColors[]; /* per-vertex fog colours */
@@ -36,6 +37,32 @@ static int wf_nchains[2], wf_buf = -1;
 extern const unsigned char *psx_ot_marker_lo, *psx_ot_marker_hi;
 /* the renderer's: a chain's packets drawn at once (1), or not taken (0: drawn one by one) */
 __attribute__((weak)) int port_terrain_chain(u32 *head, u32 count) { (void)head; (void)count; return 0; }
+/* (the scene drawn wide, psx_wide.h: a face is dropped only when all its vertices are left of the wide plane's edge
+ * (WIDE_X columns left of the frame's) or above it (16 lines: the world map's 218 in 240 leave 11)) */
+static inline int wide_culled(u32 s0, u32 s1, u32 s2) {
+    if ((u16)(s0 + WIDE_X) & (u16)(s1 + WIDE_X) & (u16)(s2 + WIDE_X) & 0x8000) return 1;
+    return ((s0 + 0x100000) & (s1 + 0x100000) & (s2 + 0x100000) & 0xFF000000) != 0;
+}
+
+/* The game picks the blocks to draw by projecting their outlines against these rectangles (wm_updateVisibleBlocks):
+ * 13 of them in ovl_0c's data, for the frame's 320 columns with some room. Drawn wide, the same room past the wide
+ * plane's edges, WIDE_X more each side; set again whenever they are as the overlay loaded them (ui_split.c's
+ * port_wide_wanted calls this on the world map each frame) */
+#define WM_CULL_RECTS 13
+void port_world_wide(int on) {
+    static WmScrRect orig[WM_CULL_RECTS];
+    static int applied = -1;
+    WmScrRect *r = g_worldBlockCullRects;
+    if (applied < 0 || r[0].x0 != orig[0].x0 - applied || r[WM_CULL_RECTS - 1].x1 != orig[WM_CULL_RECTS - 1].x1 + applied) {
+        for (int i = 0; i < WM_CULL_RECTS; i++) orig[i] = r[i]; /* (the overlay's own: loaded again, or the first time) */
+        applied = 0;
+    }
+    const int want = on ? WIDE_X : 0;
+    if (want == applied) return;
+    for (int i = 0; i < WM_CULL_RECTS; i++) r[i].x0 = (s16)(orig[i].x0 - want), r[i].x1 = (s16)(orig[i].x1 + want);
+    applied = want;
+}
+
 static inline u32 *wf_ptr(u32 word) { return (u32 *)(((uintptr_t)psx_ram & 0xFF000000) | (word & 0xFFFFFF)); }
 
 static inline void wf_link(u32 *slot, u32 *p, u32 len, WfChain *ch, int *nch) {
@@ -115,7 +142,7 @@ static inline __attribute__((always_inline)) s32 wf_mesh(u8 *o, s32 pkt, s32 ot,
         s0 = sxyTab[i0], s1 = sxyTab[i1], s2 = sxyTab[i2];
         const u32 *f = face;
         face += 4;
-        if ((flags & WF_CULL) && (s0 & s1 & s2 & 0xFF008000)) continue;
+        if ((flags & WF_CULL) && (s0 & s1 & s2 & 0xFF008000) && (!psx_wide_on || wide_culled(s0, s1, s2))) continue;
         {
             const s32 x0 = (s16)s0, y0 = (s32)s0 >> 16, x1 = (s16)s1, y1 = (s32)s1 >> 16, x2 = (s16)s2, y2 = (s32)s2 >> 16;
             if (x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1 <= 0) continue;
