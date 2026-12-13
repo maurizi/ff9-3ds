@@ -516,9 +516,11 @@ void GetDrawEnv2(DR_ENV *p) {
      * by packets after PutDrawEnv. Battle inserts this packet after its UI OT
      * to restore the interrupted scene's drawing state. No framebuffer clear. */
     const Gp0State *s = &gp0_state;
-    p->code[0] = 0xE3000000 | ((s->area_y0 & 0x3FF) << 10) | (s->area_x0 & 0x3FF);
-    p->code[1] = 0xE4000000 | ((s->area_y1 & 0x3FF) << 10) | (s->area_x1 & 0x3FF);
-    p->code[2] = offset_word(s->ofs_x, s->ofs_y);
+    int a[4] = {s->area_x0, s->area_y0, s->area_x1, s->area_y1}, o[2] = {s->ofs_x, s->ofs_y};
+    if (psx_wide_direct) psx_wide_raw(a, o); /* (the registers as the game set them: gp0_state's are the wide plane's) */
+    p->code[0] = 0xE3000000 | ((a[1] & 0x3FF) << 10) | (a[0] & 0x3FF);
+    p->code[1] = 0xE4000000 | ((a[3] & 0x3FF) << 10) | (a[2] & 0x3FF);
+    p->code[2] = offset_word(o[0], o[1]);
     p->code[3] = 0xE1000000 | (s->texpage & 0xFFF);
     p->code[4] = 0xE2000000 | ((s->twin_mask_x >> 3) & 31)
         | (((s->twin_mask_y >> 3) & 31) << 5)
@@ -937,7 +939,7 @@ unsigned int psx_sync_line[8], psx_sync_n[8];
  * behind the list. A sync asked meanwhile finds nothing to wait for (the renderer's entries ask one each); one this
  * file asks, which needs the scene drawn, is counted (psx_gpu_pause_syncs: none are expected). */
 static int ot_job_paused;
-static struct { Gp0State gp0; unsigned int slot; int entry, side; const u32 *packet; } pause_ctx;
+static struct { Gp0Saved gp0; unsigned int slot; int entry, side; const u32 *packet; } pause_ctx;
 static int ot_job_area[4]; /* (the walk's drawing area as it began: x, y, w, h) */
 unsigned int psx_gpu_pauses, psx_gpu_pause_syncs, psx_gpu_sync_ret[4];
 __attribute__((weak)) int psx_gpu_pause_ok(void) { return 0; }
@@ -965,7 +967,7 @@ int psx_gpu_pause(void) {
     pause_at = plat_time_us();
     psx_gpu_pause_us[0] += t1 - t0, psx_gpu_pause_us[1] += pause_at - t1;
     if (ot_job_finished) return 0; /* (done meanwhile: the caller's sync ends it) */
-    pause_ctx.gp0 = gp0_state, pause_ctx.slot = psx_ot_slot, pause_ctx.entry = psx_ot_entry, pause_ctx.side = psx_ot_side;
+    gp0_save(&pause_ctx.gp0), pause_ctx.slot = psx_ot_slot, pause_ctx.entry = psx_ot_entry, pause_ctx.side = psx_ot_side;
     pause_ctx.packet = psx_gpu_packet;
     psx_ot_slot = ~0u, psx_ot_entry = -1, psx_ot_side = 0;
     ot_job_paused = 1;
@@ -976,7 +978,7 @@ int psx_gpu_pause(void) {
 void psx_gpu_resume(void) {
     if (!ot_job_paused) return;
     psx_gpu_paused(0);
-    gp0_state = pause_ctx.gp0, psx_ot_slot = pause_ctx.slot, psx_ot_entry = pause_ctx.entry, psx_ot_side = pause_ctx.side;
+    gp0_restore(&pause_ctx.gp0), psx_ot_slot = pause_ctx.slot, psx_ot_entry = pause_ctx.entry, psx_ot_side = pause_ctx.side;
     psx_gpu_packet = pause_ctx.packet;
     ot_job_paused = 0;
     const unsigned long long t0 = plat_time_us();

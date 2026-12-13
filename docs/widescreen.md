@@ -48,6 +48,13 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   speed wide as sharp; a forest encounter battle (disc1_world's) 2350-2385 ms a beat wide against 2006-2049 sharp: the
   battle background's polygons past the frame's edges are drawn now (the game culls them by nothing: before, the
   scissor dropped them before their texture lookup), 3251 batches a beat against 2227, the walk 35 ms against 25.
+  That was not the margins: half the battle's polygons were drawn outside the plane, on the slow path (no runs into
+  the mirror while wide). GetDrawEnv2 gave the game gp0_state's area and offset, the plane's, and the battle puts that
+  packet after its UI list to have its scene's state back: replayed, the plane's area no longer lay in the frame. Only
+  where the other core's walk had already gone that far when the game asked, so on the console and not in Azahar. Now
+  it gives what the PS1 set (wide.c psx_wide_raw), and a walk paused and resumed, and the port's own drawing between
+  (field_hud.c, rewards_top.c, the top screen's list), keep the wide state with gp0_state (gp0_save / gp0_restore).
+  The same encounter on the Old 3DS: 2005 ms a beat wide, every scene polygon in the plane on the quick path.
 
 ## Design
 

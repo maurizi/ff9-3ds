@@ -264,13 +264,13 @@ static void live_draw_into(int j) {
     env[3] = 0xE5000000u | ((u32)b->x & 0x7FF) | ((u32)b->y & 0x7FF) << 11;
     void psx_gpu_sync(void);
     psx_gpu_sync();
-    Gp0State saved = gp0_state; /* (the battle's drawing state is the battle's again after, as field_hud.c's) */
+    Gp0Saved saved; gp0_save(&saved); /* (the battle's drawing state is the battle's again after, as field_hud.c's) */
     psx_ui_list_begin_at(r->x, r->y);
     psx_area_dx = r->x - b->x, psx_area_dy = r->y - b->y;
     port_draw_ot_buffer(&live_ot[i][OT_LAST], live_buf[i], LIVE_PRIMS);
     psx_area_dx = psx_area_dy = 0;
     psx_ui_list_end();
-    gp0_state = saved;
+    gp0_restore(&saved);
 }
 void port_rewards_live_draw(void) {
     extern int ctr_keep_layers;

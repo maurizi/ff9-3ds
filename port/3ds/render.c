@@ -6642,7 +6642,8 @@ void ctr_present(long frame) {
     if (top_ui_head) { /* (over the top screen's scene, both eyes) */
         void port_draw_ot_buffer(unsigned int *head, const void *buffer, unsigned int size);
         submit();
-        Gp0State saved = gp0_state;
+        Gp0Saved saved;
+        gp0_save(&saved);
         ui_mode = 2;
         /* (the copies a battle's list made into VRAM this frame are its own (psx_ui_copy: what its sprites must not
          * read from the mirror); the top screen's list makes none. Left in force, they took the top's sprites that
@@ -6654,7 +6655,7 @@ void ctr_present(long frame) {
         n_ui_cache = kept_cache;
         submit();
         ui_mode = 0;
-        gp0_state = saved;
+        gp0_restore(&saved);
         top_ui_head = NULL;
         for (int i = 0; i < n_hud_draw; i++) /* (the images meant for the top: x >= 1000) */
             if (hud_draw[i].x >= 1000)

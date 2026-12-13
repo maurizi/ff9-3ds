@@ -32,6 +32,11 @@ typedef struct {
 } Gp0State;
 
 extern Gp0State gp0_state;
+/* gp0_state kept across drawing of the port's own and put back after; with a frame drawn wide (psx_wide.h's direct
+ * mode) its area and offset are the plane's, and the PS1's that they came from go with them (wide.c) */
+typedef struct { Gp0State gp0; int wide[16]; } Gp0Saved;
+void gp0_save(Gp0Saved *s);
+void gp0_restore(const Gp0Saved *s);
 
 typedef struct {
     void (*poly)(const Gp0Mode *m, const Gp0Vtx *v, int n); /* n = 3 or 4 (quad strip 0,1,2 / 2,1,3) */

@@ -498,7 +498,7 @@ void port_scenario_vblank(unsigned vblank) {
     static u32 pk[16]; static u16 px[32*32];
     const u32 c=(u32)scenario_blendtest&255, col=c|c<<8|c<<16, dith=((u32)scenario_blendtest>>8&1)<<9;
     psx_gpu_sync();
-    Gp0State saved=gp0_state;
+    Gp0Saved saved;gp0_save(&saved);
 #define BT_SEND(n) (pk[0]=(u32)(n)<<24|0xFFFFFF, DrawPrim(pk))
     if(scenario_blendtest&1024) { /* (+ 1024: the swirl's polygon once over the frames themselves, 255 x 223 from the buffer
                                    * at x 320 onto the one at x 0, mode 0: the texels, the pixels under and the result
@@ -540,7 +540,7 @@ void port_scenario_vblank(unsigned vblank) {
             free(buf);
             port_log("BT frame test written\n");
         }
-        gp0_state=saved;
+        gp0_restore(&saved);
         return;
     }
     for(int masked=1;masked>=0;--masked) for(u32 abr=0;abr<4;++abr) {
@@ -578,5 +578,5 @@ void port_scenario_vblank(unsigned vblank) {
         }
     }
 #undef BT_SEND
-    gp0_state=saved;
+    gp0_restore(&saved);
 }

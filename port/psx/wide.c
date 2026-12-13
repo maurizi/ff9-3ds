@@ -269,6 +269,28 @@ static void direct_set(int on) {
     }
 }
 
+/* the PS1's drawing area and offset while gp0_state holds the plane's (GetDrawEnv2: the GPU's registers as the game
+ * set them) */
+void psx_wide_raw(int area[4], int ofs[2]) {
+    for (int i = 0; i < 4; i++) area[i] = raw_area[i];
+    ofs[0] = raw_ofs[0], ofs[1] = raw_ofs[1];
+}
+/* a walk paused and resumed (gpu.c): what the drawing in between changed of the walk's, put back with its gp0_state */
+void psx_wide_ctx_get(PsxWideCtx *c) {
+    for (int i = 0; i < 4; i++) c->raw_area[i] = raw_area[i], c->area[i] = psx_wide_area[i];
+    c->raw_ofs[0] = raw_ofs[0], c->raw_ofs[1] = raw_ofs[1];
+    c->pass = psx_wide_pass, c->dx = psx_wide_dx, c->dy = psx_wide_dy, c->direct = psx_wide_direct;
+}
+_Static_assert(sizeof(PsxWideCtx) <= sizeof(((Gp0Saved *)0)->wide), "Gp0Saved too small");
+void gp0_save(Gp0Saved *s) { s->gp0 = gp0_state, psx_wide_ctx_get((PsxWideCtx *)s->wide); }
+void gp0_restore(const Gp0Saved *s) { gp0_state = s->gp0, psx_wide_ctx_set((const PsxWideCtx *)s->wide); }
+void psx_wide_ctx_set(const PsxWideCtx *c) {
+    if (c->direct != psx_wide_direct) return; /* (wide came on or went off meanwhile: its own state stands) */
+    for (int i = 0; i < 4; i++) raw_area[i] = c->raw_area[i], psx_wide_area[i] = c->area[i];
+    raw_ofs[0] = c->raw_ofs[0], raw_ofs[1] = c->raw_ofs[1];
+    psx_wide_pass = c->pass, psx_wide_dx = c->dx, psx_wide_dy = c->dy;
+}
+
 /* PutDrawEnv's: whether the scene is wide is decided as each frame's drawing begins */
 void psx_wide_env(void) {
     tick++;

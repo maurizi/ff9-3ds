@@ -1235,11 +1235,11 @@ static void overlay(void (*fn)(void)) {
     g_ot = saved_ot;
     g_primPtr = saved_prim;
     psx_gpu_sync(); /* (the scene's walk, if it is on another core: the drawing state is its until it ends) */
-    Gp0State saved_gp0 = gp0_state;
+    Gp0Saved saved_gp0; gp0_save(&saved_gp0);
     psx_ui_list_begin_keep();
     port_draw_ot_buffer(&hud_ot[OTN - 1], hud_mem, sizeof hud_mem);
     psx_ui_list_end();
-    gp0_state = saved_gp0;
+    gp0_restore(&saved_gp0);
 }
 
 /* n words of a and b equal */
@@ -1383,9 +1383,9 @@ void port_bottom_hud(void) {
         const unsigned int now = (port_battle_hud_on != 0) | (port_battle_hud_targets != 0) << 1 | (port_battle_help_on != 0) << 2;
         if (psx_vblank_list_serial != seen && psx_vblank_list_flags != now) {
             psx_gpu_sync();
-            Gp0State saved_gp0 = gp0_state;
+            Gp0Saved saved_gp0; gp0_save(&saved_gp0);
             psx_vblank_list_again();
-            gp0_state = saved_gp0;
+            gp0_restore(&saved_gp0);
         }
         seen = psx_vblank_list_serial;
     }
@@ -1437,10 +1437,10 @@ void port_bottom_hud(void) {
             const u32 area0 = p[1], area1 = p[2];
             p[1] = 0xE3000000u | (u32)(d.x + rect[0]) | (u32)(d.y + rect[1]) << 10;
             p[2] = 0xE4000000u | (u32)(d.x + rect[2] - 1) | (u32)(d.y + rect[3] - 1) << 10;
-            Gp0State saved_part = gp0_state;
+            Gp0Saved saved_part; gp0_save(&saved_part);
             port_draw_ot_buffer(&hud_ot[OTN - 1], hud_mem, sizeof hud_mem);
             psx_ui_list_end();
-            gp0_state = saved_part;
+            gp0_restore(&saved_part);
             p[1] = area0, p[2] = area1;
             for (unsigned k = 0; k < nhid; k++) hud_mem[hid_at[k]] |= (u32)hid_len[k] << 24;
             const unsigned after = ctr_ui_layer_serial();
@@ -1451,12 +1451,12 @@ void port_bottom_hud(void) {
         }
     }
     psx_gpu_sync();
-    Gp0State saved_gp0 = gp0_state; /* (the field's drawing environment is the field's again after) */
+    Gp0Saved saved_gp0; gp0_save(&saved_gp0); /* (the field's drawing environment is the field's again after) */
     if (battle || world) psx_ui_list_begin_keep();
     else psx_ui_list_begin();
     port_draw_ot_buffer(&hud_ot[OTN - 1], hud_mem, sizeof hud_mem);
     psx_ui_list_end();
-    gp0_state = saved_gp0;
+    gp0_restore(&saved_gp0);
     {
         unsigned serial = ctr_ui_layer_serial();
         if (serial != ~0u) {

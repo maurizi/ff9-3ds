@@ -30,6 +30,12 @@ extern int psx_wide_direct;
 void psx_wide_cmd(int which);
 /* an untextured primitive's vertices (plane coordinates) across the whole area: spread across the plane */
 void psx_wide_spread(int *x, int *y, int n);
+/* direct: the PS1's drawing area (x0, y0, x1, y1 inclusive) and offset, gp0_state holding the plane's */
+void psx_wide_raw(int area[4], int ofs[2]);
+/* direct: the decoder's wide state, kept across a paused walk with its gp0_state (gpu.c) */
+typedef struct { int raw_area[4], raw_ofs[2], area[4], pass, dx, dy, direct; } PsxWideCtx;
+void psx_wide_ctx_get(PsxWideCtx *c);
+void psx_wide_ctx_set(const PsxWideCtx *c);
 
 /* a backend's own planes (the PC's software renderer: buffers; the 3DS: render targets) */
 typedef struct {
