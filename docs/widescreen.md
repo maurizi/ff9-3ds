@@ -72,7 +72,16 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   packet timing and ctr_ko): 85200 primitives drawn a beat sharp, 120500 wide (the air cab's model in the left margin
   among them), some 10 us each on the game's thread; a quad knocked out at once still costs 5.5 us (the walk and
   dispatch: memory latency, the Old 3DS having no L2 cache), 1.4 of them tri_ctx and poly_plain. Prefetching the
-  next packet in the walk changed nothing. No wide-only overhead worth having found: it is the content. Not yet: scripted reveals
+  next packet in the walk changed nothing. No wide-only overhead worth having found: it is the content.
+- 2026-12-13: actors in the margins (field_wide.c). Each field frame every actor's feet are projected as
+  fld_drawModels projects them. One that appears or jumps, after the field's first 8 frames, where only the wide view
+  sees it (its body outside the PS1's 320 columns) is held: not drawn while it stands there (fld_collectVisibleModels's
+  list filtered, config/patches.txt), and once it moves that side's margin is covered by a black bar until it is in
+  the PS1's columns (it walks in from the bar's edge as from the PS1's screen edge), the bar then sliding out over
+  five frames. Actors present as a field begins are left alone: in nine of Memoria's fields at the sweep's story
+  values every margin actor was one (field 103's jump-rope girls: ordinary NPCs the PS1 shows once it scrolls).
+  Exits (an actor vanishing in a margin) are logged only (FF9_WIDE_LOG=1 on the host); FF9_WIDE_HOLD_ALL=1 and
+  FF9_WIDE_TEST_BAR=N are host tests of the hold and the bar. Not yet: scripted reveals
   (actors placed or walking in the margins: Memoria's list), script-set screen viewports (field 2220's BGVPORT).
 
 ## Design

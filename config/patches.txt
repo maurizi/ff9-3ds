@@ -234,3 +234,5 @@ src/ovl_34/ovl_34.c | menuConfig_setOption(dir); | { int port_config_row_locked(
 # Widescreen fields (port/game/field_wide.c): the plain layers' tile cull widened to the 400x240 view while wide.
 src/ovl_0a/tu_800B61A4.c | if (tx < -15 || tx >= SCREEN_W) { | if (tx < -15 - port_fldwide_x || tx >= SCREEN_W + port_fldwide_x) { | 1
 src/ovl_0a/tu_800B61A4.c | if (ty < -15 || ty >= SCREEN_H) { | if (ty < -15 - port_fldwide_y || ty >= SCREEN_H + port_fldwide_y) { | 1
+# Widescreen fields: actors held where only the wide view sees them are left out of the drawn list (field_wide.c).
+src/ovl_0a/fld_movie.c | count = fld_collectVisibleModels((FieldObjSlot **)list); | count = port_field_wide_filter((void **)list, fld_collectVisibleModels((FieldObjSlot **)list)); | 1

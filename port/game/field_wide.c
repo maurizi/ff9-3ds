@@ -116,11 +116,11 @@ static void layer_extent(const BgFile *h, const BgOverlay *o, int j) {
 
 /* the margins outside the background, or outside what the PS1 could show, masked: black tiles at the front of the scene's OT (under the fade's, which
  * has its own), never inside the PS1's 320x224 (in PSX_PORT_PACKETS: the walk's links reach it) */
-typedef u32 MaskTiles[2][4][4];
-_Static_assert(sizeof(MaskTiles) <= PSX_PORT_PACKETS_SIZE, "masks");
+typedef struct { u32 masks[2][4][4], bars[2][2][4]; } PortPackets; /* (and the walk-ins' bars, below) */
+_Static_assert(sizeof(PortPackets) <= PSX_PORT_PACKETS_SIZE, "port packets");
 void port_field_wide_mask(void) {
     if (!port_fldwide_x || !g_fieldBgData) return;
-    u32 (*masks)[4][4] = *(MaskTiles *)PSX_PORT_PACKETS;
+    u32 (*masks)[4][4] = ((PortPackets *)PSX_PORT_PACKETS)->masks;
     const BgFile *h = g_fieldBgData;
     const BgOverlay *o = (const BgOverlay *)((const u8 *)h + h->overlayOffset);
     const int buf = *g_fieldBgCtx.bufIndex;
@@ -173,4 +173,159 @@ void port_field_wide_mask(void) {
         p[3] = (u32)r[k][2] | (u32)r[k][3] << 16;
         addPrim(ot, p);
     }
+}
+
+/* ---- actors in the margins ----------------------------------------------------------------------------------
+ * The PS1's screen edge hid actors the scripts place, show or move just past it: wide, they can be in view. Each field
+ * frame (after the scripts, before the models are drawn: o0a_fldbg_draw) every actor's feet are projected as
+ * fld_drawModels projects them. One that appears or jumps, once the field has begun, where only the wide view sees it
+ * (a margin, its body outside the PS1's 320 columns) is held:
+ * - while it stands there it isn't drawn (port_field_wide_filter: the PS1 didn't show it);
+ * - once it moves it is drawn, and that side's margin is covered by a black bar until it is in the PS1's columns: it
+ *   walks in from the bar's edge as it walked in from the PS1's screen edge. The bar then slides out to the screen's
+ *   edge over a few frames.
+ * Actors present as the field begins (under its fade) are left as they are. FF9_WIDE_LOG=1 (host) logs the events,
+ * and actors vanishing in a margin (an exit the wide view sees). */
+long VSync(long);
+void port_log(const char *fmt, ...);
+char *getenv(const char *);
+int atoi(const char *);
+#define TRACK 32
+#define LOAD_FRAMES 8 /* (the field's first frames: its setup, under the fade) */
+#define HOLD_HIDDEN 1
+#define HOLD_WALKING 2
+static struct { const EvtObject *a; int sx, sy, x, z, vis, seen, hold, side, hx, hz; } track[TRACK];
+static u32 track_loaded;
+static int track_frames, bar_w[2]; /* (frames since the field began; each side's bar width, 0-40) */
+
+/* the actor's feet on screen (fld_drawModels's projection; 0 behind the camera) */
+static int project(const EvtObject *a, int *sx, int *sy) {
+    const MATRIX *m = &g_gameState->gameData->viewMatrix;
+    const int64_t vx = a->pos.vx, vy = a->pos.vy, vz = a->pos.vz;
+    const int64_t X = ((m->m[0][0] * vx + m->m[0][1] * vy + m->m[0][2] * vz) >> 12) + m->t[0];
+    const int64_t Y = ((m->m[1][0] * vx + m->m[1][1] * vy + m->m[1][2] * vz) >> 12) + m->t[1];
+    const int64_t Z = ((m->m[2][0] * vx + m->m[2][1] * vy + m->m[2][2] * vz) >> 12) + m->t[2];
+    if (Z <= 0) return 0;
+    const BgCamera *cam = cam_ptr(g_fieldBgData, g_fieldBgState.cameraId);
+    const int64_t H = *g_fieldBgState.projDist;
+    *sx = (s16)cam->centerX + g_fieldBgState.geomOffsetX + (int)(X * H / Z);
+    *sy = (s16)cam->centerY + g_fieldBgState.geomOffsetY + (int)(Y * H / Z);
+    return 1;
+}
+/* where only the wide view sees an actor standing there: -1 the left margin, 1 the right, 0 not (a body some 16
+ * wide each side of its feet, 80 tall) */
+static int margin_side(int sx, int sy) {
+    if (sy <= -WIDE_Y || sy - 80 >= SCREEN_H + WIDE_Y) return 0;
+    if (sx + 16 < 0 && sx + 16 > -WIDE_X) return -1;
+    if (sx - 16 >= SCREEN_W && sx - 16 < SCREEN_W + WIDE_X) return 1;
+    return 0;
+}
+static int in_ps1_columns(int sx) { return sx + 16 >= 0 && sx - 16 < SCREEN_W; }
+static int wide_log(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("FF9_WIDE_LOG"); on = e && *e == '1'; }
+    return on;
+}
+static void reveal_event(const char *ev, const EvtObject *a, int sx, int sy) {
+    if (!wide_log()) return;
+    port_log("wide-reveal field %d story %d uid %d: %s at %d,%d (frame %d)\n", g_gameState->gameData->fieldId,
+             g_evtGlobalVars.h[0], a->uid, ev, sx, sy, track_frames);
+}
+static void hold(int k, int side, const EvtObject *a) {
+    track[k].hold = HOLD_HIDDEN, track[k].side = side, track[k].hx = a->pos.vx, track[k].hz = a->pos.vz;
+}
+static void bars_draw(void);
+void port_field_wide_actors(void) {
+    if (!port_fldwide_x || !g_fieldBgData) {
+        bar_w[0] = bar_w[1] = 0;
+        for (int i = 0; i < TRACK; i++) track[i].hold = 0;
+        return;
+    }
+    if (track_loaded != loaded) {
+        track_loaded = loaded, track_frames = 0, bar_w[0] = bar_w[1] = 0;
+        for (int i = 0; i < TRACK; i++) track[i].a = NULL, track[i].vis = track[i].hold = 0;
+    }
+    static int hold_all = -1; /* (FF9_WIDE_HOLD_ALL=1, a test: the field's first actors held too) */
+    if (hold_all < 0) { const char *e = getenv("FF9_WIDE_HOLD_ALL"); hold_all = e && *e == '1'; }
+    const int begun = (++track_frames > LOAD_FRAMES || hold_all) && !(g_gameState->gameData->flags & GD_HIDE_MODELS);
+    int walking[2] = {0, 0};
+    for (int i = 0; i < TRACK; i++) track[i].seen = 0;
+    for (EvtListNode *n = evt_getObjectList(); n; n = n->next) {
+        const EvtObject *a = n->obj;
+        if (a->kind != EVT_KIND_ACTOR) continue;
+        const int vis = a->state == EVT_STATE_RUNNING && (a->flags & EVT_OBJ_ENABLED);
+        int k, sx = 0, sy = 0, free_k = -1;
+        for (k = 0; k < TRACK && track[k].a != a; k++)
+            if (!track[k].a && free_k < 0) free_k = k;
+        if (k == TRACK) {
+            if (free_k < 0) continue;
+            k = free_k, track[k].a = a, track[k].vis = track[k].hold = 0;
+        }
+        track[k].seen = 1;
+        const int on = vis && project(a, &sx, &sy);
+        const int side = on ? margin_side(sx, sy) : 0;
+        const int64_t dx = a->pos.vx - track[k].x, dz = a->pos.vz - track[k].z;
+        if (on && !track[k].vis && side) {
+            reveal_event("appears", a, sx, sy);
+            if (begun) hold(k, side, a);
+        } else if (on && track[k].vis && side && dx * dx + dz * dz > 256 * 256) {
+            reveal_event("jumps", a, sx, sy);
+            if (begun) hold(k, side, a);
+        } else if (!on && track[k].vis && margin_side(track[k].sx, track[k].sy) && !track[k].hold)
+            reveal_event("vanishes", a, track[k].sx, track[k].sy);
+        if (track[k].hold) {
+            const int64_t hx = a->pos.vx - track[k].hx, hz = a->pos.vz - track[k].hz;
+            if (!on || in_ps1_columns(sx)) track[k].hold = 0; /* (gone, or where the PS1 shows it: as the PS1's) */
+            else if (track[k].hold == HOLD_HIDDEN && hx * hx + hz * hz > 8 * 8) track[k].hold = HOLD_WALKING;
+            if (track[k].hold == HOLD_WALKING) walking[track[k].side > 0] = 1;
+        }
+        track[k].vis = on, track[k].sx = sx, track[k].sy = sy, track[k].x = a->pos.vx, track[k].z = a->pos.vz;
+    }
+    for (int i = 0; i < TRACK; i++)
+        if (track[i].a && !track[i].seen) track[i].a = NULL, track[i].hold = 0;
+    static int test_bar = -1; /* (FF9_WIDE_TEST_BAR=N, a test: the left bar held from the field's frame N for 30) */
+    if (test_bar < 0) { const char *e = getenv("FF9_WIDE_TEST_BAR"); test_bar = e ? atoi(e) : 0; }
+    if (test_bar && track_frames >= test_bar && track_frames < test_bar + 30) walking[0] = 1;
+    for (int s = 0; s < 2; s++) bar_w[s] = walking[s] ? WIDE_X : bar_w[s] > 8 ? bar_w[s] - 8 : 0;
+    bars_draw();
+}
+/* each side's bar: at the front of the scene's OT with the masks, from the screen's edge */
+static void bars_draw(void) {
+    const int buf = *g_fieldBgCtx.bufIndex;
+    u32 *ot = g_fieldBgCtx.ot[buf];
+    for (int s = 0; s < 2; s++) {
+        if (!bar_w[s]) continue;
+        u32 *p = ((PortPackets *)PSX_PORT_PACKETS)->bars[buf][s];
+        const int x = s ? SCREEN_W + WIDE_X - bar_w[s] : -WIDE_X;
+        p[0] = 3u << 24;
+        p[1] = 0x60000000u;
+        p[2] = (u32)(x & 0xFFFF) | (u32)(-WIDE_Y & 0xFFFF) << 16;
+        p[3] = (u32)bar_w[s] | (u32)(SCREEN_H + 2 * WIDE_Y) << 16;
+        addPrim(ot, p);
+    }
+}
+/* fld_drawModels's list (fld_collectVisibleModels, config/patches.txt) without the held actors that stand where only
+ * the wide view sees them, nor the models attached to theirs */
+int port_field_wide_filter(void **list, int count) {
+    if (!port_fldwide_x) return count;
+    int held = 0;
+    for (int i = 0; i < TRACK; i++) held |= track[i].hold == HOLD_HIDDEN;
+    if (!held) return count;
+    FieldObjSlot **l = (FieldObjSlot **)list;
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        FieldObjSlot *slot = l[i];
+        int drop = 0;
+        if (slot) {
+            for (int k = 0; k < TRACK; k++)
+                if (track[k].hold == HOLD_HIDDEN && track[k].a == slot->actor) drop = 1;
+            for (int j = 0; j < n && !drop && slot->model->parent; j++) /* (kept ones: a dropped parent isn't) */
+                if (l[j] && l[j]->model == slot->model->parent) goto keep;
+            if (!drop && slot->model->parent) drop = 1; /* (its parent dropped) */
+        }
+        if (drop) continue;
+    keep:
+        l[n++] = slot;
+    }
+    return n;
 }
