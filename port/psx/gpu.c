@@ -39,6 +39,7 @@ unsigned int psx_gpu_packets, psx_gpu_words;
 /* Drawing: every packet goes through the GP0 decoder (gp0.c), which keeps the drawing state and hands primitives to
  * the active backend (software reference, or the DS 3D hardware). */
 #include "gp0.h"
+#include "psx_wide.h"
 /* (the code a primitive runs through, as one block: see render.c) */
 #ifndef PORT_HOT_PRIM
 #define PORT_HOT_PRIM
@@ -116,6 +117,7 @@ static void vram_fill(int x, int y, int w, int h, u16 c) {
         port_log("probe: fill %d,%d %dx%d %04x\n", x, y, w, h, c); }
 #endif
     psx_vram_filled(x, y, w, h, c);
+    psx_wide_fill(x, y, w, h, c);
     int ix0, iy0, ix1, iy1;
     const int kept = psx_vram_fill_kept(x, y, w, h, &ix0, &iy0, &ix1, &iy1);
     psx_vram_generation++;
@@ -170,6 +172,7 @@ static void vram_wrapped(void (*fn)(int, int, int, int), int x, int y, int w, in
     if (h0 < h) fn(x, 0, w0, h - h0);
     if (w0 < w && h0 < h) fn(0, 0, w - w0, h - h0);
 }
+static void vram_copy_cpu(int sx, int sy, int dx, int dy, int w, int h, int check_mask, u16 set_mask);
 static void vram_copy(int sx, int sy, int dx, int dy, int w, int h) {
     if (!psx_vram || w <= 0 || h <= 0) {
         return;
@@ -189,8 +192,13 @@ static void vram_copy(int sx, int sy, int dx, int dy, int w, int h) {
         psx_vram_generation++;
         psx_raster_rows_written(dy, h);
         psx_display_written(dx, dy, w, h);
+        psx_wide_copy(sx & 1023, sy & 511, dx & 1023, dy & 511, w, h);
         return;
     }
+    vram_copy_cpu(sx, sy, dx, dy, w, h, check_mask, set_mask);
+    psx_wide_copy(sx & 1023, sy & 511, dx & 1023, dy & 511, w, h);
+}
+static void vram_copy_cpu(int sx, int sy, int dx, int dy, int w, int h, int check_mask, u16 set_mask) {
     vram_wrapped(psx_vram_read, sx, sy, w, h);
     if (check_mask && (((sx ^ dx) & 1023) || ((sy ^ dy) & 511)))
         vram_wrapped(psx_vram_read, dx, dy, w, h);
@@ -273,6 +281,7 @@ int LoadImage(RECT *r, u32 *p) {
     const u16 *src = (const u16 *)((uintptr_t)p & ~(uintptr_t)3);
     if (!check_mask && !set_mask && r->w > 0 && (r->x & 1023) + r->w <= VRAM_W) { /* (rows within the edge) */
         for (int j = 0; j < r->h; j++, src += r->w) __builtin_memcpy(vram_at(r->x, r->y + j), src, (unsigned)r->w * 2);
+        psx_wide_load(r->x, r->y, r->w, r->h);
         return 0;
     }
     for (int j = 0; j < r->h; j++) {
@@ -282,6 +291,7 @@ int LoadImage(RECT *r, u32 *p) {
             src++;
         }
     }
+    psx_wide_load(r->x, r->y, r->w, r->h);
     return 0;
 }
 
@@ -451,6 +461,7 @@ DRAWENV *PutDrawEnv(DRAWENV *env) {
     if (port_frame_skipped) return env;
     SYNC();
     psx_gpu_env_version++;
+    psx_wide_env(); /* (whether this frame is drawn wide too: psx_wide.h) */
     make_draw_env(&env->dr_env, env, 1);
     ((P_TAG *)&env->dr_env)->addr = OT_END;
     __builtin_memcpy(&draw_env, env, sizeof draw_env);

@@ -42,6 +42,7 @@
 #include "gte_depth.h"
 #include "psx_runtime.h"
 #include "prim_shbin.h"
+#include "psx_wide.h"
 
 extern unsigned short *psx_vram;
 /* What every primitive's drawing runs, side by side in the program (one section): an Old 3DS's instruction cache is
@@ -455,7 +456,15 @@ static inline int imin(int a, int b);
 static inline int imax(int a, int b);
 static void layer_clear(int k);
 /* while a menu is up, the top screen shows the scene as it was when the menu was asked for (per eye) */
+/* black, as the screens' render targets (RGB8: top_rt, bottom_rt) take a clear's value: its low 24 bits, no alpha */
+#define SCREEN_BLACK 0
 static C3D_Tex freeze_tex[2];
+/* the wide planes (psx_wide.h): a frame drawn 400x240, per plane and eye, RGBA5551 as the mirror (its alpha the mask
+ * bit). Batches for plane k have target 5 + k. No depth buffer: runs (the only batches drawn by depth) are the mirror's */
+static C3D_Tex wide_tex[WIDE_PLANES][2];
+static C3D_RenderTarget *wide_rt[WIDE_PLANES][2];
+#define WIDE_TW 512
+#define WIDE_TH 256
 static C3D_RenderTarget *freeze_rt[2];
 static int freeze_w, freeze_h, frozen;
 int ctr_freeze_held; /* the menu snapshot kept as it is (battle_ui.c: from the battle's exit fade on) */
@@ -1014,7 +1023,8 @@ static const int getenv_nodepth = 1;
 static const int getenv_nodepth = 0;
 #endif
 static int ui_mode;    /* drawing the inserted list (the battle UI): to the UI layer */
-static int cur_target; /* where add_batch records: 0 the mirror, 1 + n UI layer n */
+static int cur_target; /* where add_batch records: 0 the mirror, 1 + n UI layer n, 3 the top screen, 4 the outline
+                        * masks, 5 + k wide plane k */
 
 /* ---- reordering within a run of alternating states -----------------------------------------------------------
  * The world map draws each terrain triangle twice, textured and then again untextured with additive shading, so
@@ -1628,12 +1638,16 @@ static void submit_do(void) {
     frame_begin();
     unsigned any_ui = 0;
     for (unsigned i = 0; i < nbatches; i++) any_ui |= 1u << batches[i].target;
-    /* passes: each eye's mirror, then each UI layer (no stereo: the bottom screen is flat) */
-    for (int pass = 0; pass < 8; pass++) {
-        int eye = pass == 1 || pass == 5 || pass == 7, target = pass >= 6 ? 4 : pass >= 4 ? 3 : pass >= 2 ? pass - 1 : 0;
-        if ((pass == 1 || pass == 5 || pass == 7) && !stereo_on) continue;
+    /* passes: each eye's mirror, then each UI layer (no stereo: the bottom screen is flat), the top screen, the
+     * outline masks, and each eye's wide planes */
+    for (int pass = 0; pass < 12; pass++) {
+        int eye = pass == 1 || pass == 5 || pass == 7 || (pass >= 8 && (pass & 1)),
+            target = pass >= 8 ? 5 + (pass - 8) / 2 : pass >= 6 ? 4 : pass >= 4 ? 3 : pass >= 2 ? pass - 1 : 0;
+        if (eye && !stereo_on) continue;
         if (target && !(any_ui & (1u << target))) continue;
-        int height = target == 3 ? 240 : target == 4 ? VH : target ? UI_H : VH;
+        /* (the mirror, and the wide planes drawn as it is: the PS1's blending, mask bit, dithering, stereo) */
+        const int mir = target == 0 || target >= 5;
+        int height = target == 3 ? 240 : target == 4 ? VH : target >= 5 ? WIDE_TH : target ? UI_H : VH;
         if (target == 3) { /* the top screen (its render target is the rotated 240x400): no scissor, as screen_quad */
             C3D_FrameDrawOn(top_rt[eye]);
             C3D_Mtx pm;
@@ -1643,6 +1657,11 @@ static void submit_do(void) {
             C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
         } else if (target == 4) { /* the models' outline masks (outline_draw), as the mirror's pass, at half size */
             if (!outline_rt[0][0]) continue;
+            C3D_FVUnifSet(GPU_VERTEX_SHADER, u_stereo, eye ? stereo_k : -stereo_k, stereo_inv_zc, 1.0f / 4096.0f, -0.5f);
+        } else if (target >= 5) {
+            if (!wide_rt[target - 5][eye]) continue;
+            C3D_FrameDrawOn(wide_rt[target - 5][eye]);
+            set_proj_ortho(WIDE_TW, WIDE_TH, 0.0f);
             C3D_FVUnifSet(GPU_VERTEX_SHADER, u_stereo, eye ? stereo_k : -stereo_k, stereo_inv_zc, 1.0f / 4096.0f, -0.5f);
         } else if (target) {
             C3D_FrameDrawOn(layers[target - 1].rt);
@@ -1662,7 +1681,7 @@ static void submit_do(void) {
         for (unsigned i = 0; i < nbatches; i++) {
             Batch *b = &batches[i];
             if (b->target != target) continue;
-            if ((!target || target == 4) && !(b->eyes & (1 << eye))) continue;
+            if ((mir || target == 4) && !(b->eyes & (1 << eye))) continue;
             if (b->kind == K_PAGE_COPY) { /* a page of the mirror copied for primitives after it (mirror_page) */
                 page_copy(b);
                 C3D_FrameDrawOn(mirror_rt[eye]);
@@ -1674,7 +1693,7 @@ static void submit_do(void) {
             if (b->ordered != ordered) {
                 ordered = b->ordered;
                 C3D_DepthTest(ordered, GPU_GEQUAL, ordered ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
-                C3D_FVUnifSet(GPU_VERTEX_SHADER, u_stereo, target && target != 4 ? 0 : k, stereo_inv_zc, 1.0f / 4096.0f,
+                C3D_FVUnifSet(GPU_VERTEX_SHADER, u_stereo, !mir && target != 4 ? 0 : k, stereo_inv_zc, 1.0f / 4096.0f,
                               ordered ? -depth_off * (1.0f / 16384) : -0.5f);
             }
             /* (a slot's texture is RGBA5551: its own combiners for the same three kinds) */
@@ -1685,20 +1704,20 @@ static void submit_do(void) {
             const int bk = (b->kind >= K_TEX && b->kind <= K_TEX_P2 && is_slot_tex(b->tex)) || (b->kind == K_TEX && b->tex == &page_tex)
                                ? b->kind - K_TEX + K_T5 : b->kind;
             /* (a primitive blended into the mirror: set_tev_for's stages that keep its 5 bits) */
-            const int quant = !target && ctr_sw_quant && b->abr != NO_BLEND && !b->pcol &&
+            const int quant = mir && ctr_sw_quant && b->abr != NO_BLEND && !b->pcol &&
                               (b->kind == K_UNTEX || b->kind == K_TEX_P2 || b->kind == K_PAGE_SEMI) ? (b->abr == 3 ? 2 : 1) : 0;
             if (b->pcol != tev_last_pcol || quant != tev_last_quant) kind = -1; /* (its stages are the colour's, the mode's) */
             if (b->abr != abr || b->mask != bmask || bk != kind) {
                 if (bk != kind || ((b->mask ^ bmask) & (MASK_DITHER | MASK_SET))) {
-                    tev_dither = !target && (b->mask & MASK_DITHER);
-                    tev_setmask = !target && (b->mask & MASK_SET) && !(b->mask & MASK_COPY);
+                    tev_dither = mir && (b->mask & MASK_DITHER);
+                    tev_setmask = mir && (b->mask & MASK_SET) && !(b->mask & MASK_COPY);
                     tev_pcol = b->pcol;
                     tev_quant = quant;
-                    set_tev_for(kind = bk, target != 0 && target != 4);
+                    set_tev_for(kind = bk, !mir && target != 4);
                     tev_dither = tev_setmask = 0, tev_pcol = 0, tev_quant = 0;
                 }
                 if (target == 4) abr = b->abr, bmask = b->mask, set_blend(NO_BLEND, 0);
-                else abr = b->abr, set_blend_mask((b->pcol >> 25 & 1) || quant == 2 ? 1 : abr, target != 0, bmask = b->mask, b->kind); /* (a quarter: added whole) */
+                else abr = b->abr, set_blend_mask((b->pcol >> 25 & 1) || quant == 2 ? 1 : abr, !mir, bmask = b->mask, b->kind); /* (a quarter: added whole) */
             }
             if (b->tex != tex) {
                 tex = b->tex;
@@ -1728,7 +1747,7 @@ static void submit_do(void) {
             raw_dirty = 0, raw_ok = 1; /* (citro3d's draw: the GPU has all that was set; the batches after it by raw_draw) */
         }
         if (ordered) C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-        GSEG(target == 0 ? GS_MIRROR : target == 3 ? GS_TOPUI : target == 4 ? GS_OUTLINE : GS_LAYERS);
+        GSEG(mir ? GS_MIRROR : target == 3 ? GS_TOPUI : target == 4 ? GS_OUTLINE : GS_LAYERS);
     }
     ctr_render_stats[0] += nbatches;
     ctr_batches += nbatches;
@@ -1920,6 +1939,64 @@ void psx_vram_filled(int x, int y, int w, int h, unsigned int rgb15) {
     cur_mask = saved_mask;
     filling = 1;
 }
+
+/* ---- the wide planes' writes outside the decoder (psx_wide.h): batches into them, in order with the draws ---- */
+static void wide_fill(int k, int x, int y, int w, int h, unsigned short c) {
+    if (!wide_rt[k][0]) return;
+    unsigned r = (c & 31) << 3, g = ((c >> 5) & 31) << 3, b = ((c >> 10) & 31) << 3;
+    static const u16 sc[4] = {0, 0, WIDE_W, WIDE_H};
+    Vtx *v = alloc_vtx(6);
+    quad(v, x, y, x + w, y + h, 0, 0, 0, 0, 0xFF000000 | b << 16 | g << 8 | r);
+    int saved = cur_target, saved_mask = cur_mask;
+    cur_target = 5 + k;
+    cur_mask = 0; /* (as a fill into the mirror: the mask bit cleared) */
+    add_batch(K_UNTEX, NO_BLEND, 3, sc, NULL, v - vb, 6);
+    cur_target = saved;
+    cur_mask = saved_mask;
+}
+/* (a submit's passes go target by target: what a batch reads from another target must be drawn there before this
+ * submit, or it reads that target as it is after the whole submit's batches. Submitted first when some are pending) */
+static void submit(void);
+static void wide_source_drawn(int target) {
+    if (target == 0 && run_n) run_flush();
+    for (unsigned i = 0; i < nbatches; i++)
+        if (batches[i].target == target) { submit(); return; }
+}
+/* a rectangle of eye's source texture into plane kd, per eye (each eye's from its own) */
+static void wide_blit(int kd, C3D_Tex *const src[2], int sx, int sy, int dx, int dy, int w, int h) {
+    if (!wide_rt[kd][0] || w <= 0 || h <= 0) return;
+    static const u16 sc[4] = {0, 0, WIDE_W, WIDE_H};
+    int saved = cur_target, saved_mask = cur_mask;
+    cur_target = 5 + kd;
+    cur_mask = gp0_state.set_mask ? MASK_SET : MASK_COPY;
+    for (int eye = 0; eye < 2; eye++) {
+        Vtx *v = alloc_vtx(6);
+        quad(v, dx, dy, dx + w, dy + h, sx, sy, sx + w, sy + h, 0xFFFFFFFF);
+        add_batch(K_BLIT, NO_BLEND, 1 << eye, sc, src[eye], v - vb, 6);
+    }
+    cur_target = saved;
+    cur_mask = saved_mask;
+}
+static void wide_copy(int ks, int sx, int sy, int kd, int dx, int dy, int w, int h) {
+    if (!wide_rt[ks][0]) return;
+    /* (a plane drawn from itself, the rectangles overlapping: the GPU's reads and writes would race. Left as it is) */
+    if (ks == kd && !(sx + w <= dx || dx + w <= sx || sy + h <= dy || dy + h <= sy)) return;
+    wide_source_drawn(5 + ks);
+    C3D_Tex *const src[2] = {&wide_tex[ks][0], &wide_tex[ks][1]};
+    wide_blit(kd, src, sx, sy, dx, dy, w, h);
+}
+static void wide_load(int k, int x, int y, int sx, int sy, int w, int h) {
+    if (sx < 0 || sy < 0 || sx + w > VW || sy + h > VH) return;
+    int cx0, cy0, cx1, cy1; /* (the source current in the mirror: cells the CPU wrote since) */
+    if (cell_range(sx, sy, sx + w, sy + h, &cx0, &cy0, &cx1, &cy1))
+        for (int cy = cy0; cy < cy1; cy++)
+            for (int cx = cx0; cx < cx1; cx++)
+                if (!cell[cy][cx].mirror_ok) { blit_cells(cx0, cy0, cx1, cy1); cy = cy1; break; }
+    wide_source_drawn(0);
+    C3D_Tex *const src[2] = {&mirror_tex[0], &mirror_tex[1]};
+    wide_blit(k, src, sx, sy, x, y, w, h);
+}
+static const PsxWideOps ctr_wide_ops = {wide_fill, wide_copy, wide_load};
 
 /* ---- textures ----------------------------------------------------------------------------------------------- */
 
@@ -3294,6 +3371,7 @@ static void emit(const Gp0Mode *m, const Vtx *v, unsigned n, int bx0, int by0, i
     extern int psx_ui_list_battle, port_battle_hud_on, port_battle_hud_targets;
     if (battle_list_replaced()) return; /* (the port's own: battle_list_replaced) */
     /* the battle list's entry 17 (btlui_drawTargetCursors): the hands pointing into the scene, drawn in it */
+    if (ui_mode == 2 && psx_wide_pass) return; /* (the top screen's list is drawn once, below) */
     if (ui_mode == 2) { /* the top screen's UI list (ctr_top_ui): straight onto the top screen, at the screen plane */
         u16 tsc[4] = {(u16)clampi(sc[0], 0, 400), (u16)clampi(sc[1], 0, 240), (u16)clampi(sc[2], 0, 400), (u16)clampi(sc[3], 0, 240)};
         if (tsc[0] >= tsc[2] || tsc[1] >= tsc[3]) return;
@@ -3333,6 +3411,7 @@ static void emit(const Gp0Mode *m, const Vtx *v, unsigned n, int bx0, int by0, i
         ox = x;
         oy = y;
     }
+    if (layer >= 0 && psx_wide_pass) return; /* (a window: in its layer once; a wide plane is the scene's) */
     if (layer >= 0) { /* into a UI layer, relative to its framebuffer; the mirror isn't touched */
         if (layers[layer].clear_pending) layer_clear(layer);
         for (unsigned i = 0; i < n; i++) moved[i] = v[i], moved[i].x -= ox, moved[i].y -= oy;
@@ -3368,6 +3447,14 @@ static void emit(const Gp0Mode *m, const Vtx *v, unsigned n, int bx0, int by0, i
                 else L->dx0 = imin(L->dx0, x0), L->dy0 = imin(L->dy0, y0), L->dx1 = imax(L->dx1, x1), L->dy1 = imax(L->dy1, y1);
             }
         }
+    } else if (psx_wide_pass) {
+        cur_target = 4 + psx_wide_pass; /* (a wide plane: none of the mirror's cells drawn) */
+        if (stereo_on && nterrain && terrain_packet()) v = terrain_depth(v, n, moved);
+        if (stereo_on && gp0_state.area_x1 - gp0_state.area_x0 >= 255 && gp0_state.area_y1 - gp0_state.area_y0 >= 200 &&
+            !flat_packet())
+            v = ot_depth(v, n, moved, bx1 - bx0, by1 - by0);
+        int mi = stereo_on ? model_index() : 0;
+        if (mi) v = model_weld(v, n, moved, mi);
     } else {
         gpu_draws(bx0, by0, bx1, by1);
         cur_target = 0;
@@ -3410,7 +3497,7 @@ static void emit(const Gp0Mode *m, const Vtx *v, unsigned n, int bx0, int by0, i
         add_batch(passes[p], pabr, 3, sc, tex, o - vb, n);
     }
     /* a model's polygon: again into the outline mask, white (outline_draw) */
-    if (ctr_outline && layer < 0 && !ui_mode && n % 3 == 0 && model_packet() && outline_init()) {
+    if (ctr_outline && layer < 0 && !ui_mode && !psx_wide_pass && n % 3 == 0 && model_packet() && outline_init()) {
         Vtx *o = alloc_vtx(n);
         for (unsigned i = 0; i < n; i++) o[i] = v[i], o[i].rgba = 0xFFFFFFFF, o[i].d = 0;
         int saved = cur_target;
@@ -3711,7 +3798,7 @@ static inline void tri_ctx(TriCtx *c) {
 }
 static inline __attribute__((always_inline)) int poly_k(const unsigned *w, const unsigned kind, const TriCtx *c, int other);
 static inline int poly_plain(void) {
-    return !(ui_mode || stereo_on || ctr_outline || !mirror_depth || menu_state == 2 ||
+    return !(ui_mode || stereo_on || ctr_outline || !mirror_depth || menu_state == 2 || psx_wide_on ||
              (menu_state != 3 && in_window_packets(psx_gpu_packet)));
 }
 PORT_HOT_PRIM static int r_poly1(const unsigned *w) {
@@ -3885,7 +3972,7 @@ HOT_DRAW static int terrain_chain_do(u32 *head, u32 count) {
 #ifdef PORT_DUAL
     return 0;
 #endif
-    if (!ctr_sw_chain || ui_mode || stereo_on || ctr_outline || !mirror_depth || menu_state == 2) return 0;
+    if (!ctr_sw_chain || ui_mode || stereo_on || ctr_outline || !mirror_depth || menu_state == 2 || psx_wide_on) return 0;
     u32 *p = head;
     unsigned n = 0;
     TriCtx c;
@@ -3912,7 +3999,7 @@ static void r_poly(const Gp0Mode *m, const Gp0Vtx *v, int n) {
     /* (emit's case for a primitive into the mirror: not in a window's packets (in_window_packets: ui_packet's test
      * without its mark, which emit leaves as it was), no menu drawn into the frame) */
 #ifndef PORT_PROBE_AT /* (its log is r_poly's) */
-    if (!ui_mode && !stereo_on && !ctr_outline && mirror_depth && menu_state != 2 &&
+    if (!ui_mode && !stereo_on && !ctr_outline && mirror_depth && menu_state != 2 && !psx_wide_on &&
         (menu_state == 3 || !in_window_packets(psx_gpu_packet))) {
         r_poly_plain(m, v, n);
         return;
@@ -4396,7 +4483,7 @@ static void clear_cpu(int x0, int y0, int x1, int y1, const u8 was_ok[VH / CELL]
 static void r_rect(const Gp0Mode *m, const Gp0Vtx *v, int w, int h) {
     if (w <= 0 || h <= 0) return;
     if (ui_mode && m->textured && ui_reads_cache(m, v->u, v->v, v->u + w - 1, v->v + h - 1)) return;
-    if (m->textured && w == 23 && h == 13 && m->tx == 960 && m->ty == 256 && v->u == 227 && v->v == 21)
+    if (m->textured && w == 23 && h == 13 && m->tx == 960 && m->ty == 256 && v->u == 227 && v->v == 21 && !psx_wide_pass)
         note_hand(v->x, v->y); /* the pointing hand: where the game's cursor is (touch.c) */
     if (battle_list_replaced()) return;
 #ifdef PORT_LOGUI_AT
@@ -4430,7 +4517,7 @@ static void r_rect(const Gp0Mode *m, const Gp0Vtx *v, int w, int h) {
      * are loaded over them): see clear_cpu below) */
     const int cx0 = clampi(gp0_state.area_x0, 0, VW), cy0 = clampi(gp0_state.area_y0, 0, VH);
     const int cx1 = clampi(gp0_state.area_x1 + 1, 0, VW), cy1 = clampi(gp0_state.area_y1 + 1, 0, VH);
-    const int clear = !m->textured && !m->semi && !(v->r | v->g | v->b) && !gp0_state.set_mask && !gp0_state.check_mask &&
+    const int clear = !psx_wide_pass && !m->textured && !m->semi && !(v->r | v->g | v->b) && !gp0_state.set_mask && !gp0_state.check_mask &&
                       !ui_mode && !(menu_state != 3 && (menu_state == 2 || in_window_packets(psx_gpu_packet))) &&
                       v->x <= cx0 && v->y <= cy0 && v->x + w >= cx1 && v->y + h >= cy1 && cx0 < cx1 && cy0 < cy1 &&
                       (!stereo_on || (cx1 - cx0 >= 300 && cy1 - cy0 >= 200)) && !ctr_outline;
@@ -4460,7 +4547,8 @@ static void r_rect(const Gp0Mode *m, const Gp0Vtx *v, int w, int h) {
         py += ph;
     }
     /* (an opaque rectangle into the mirror with the mask bit forced: every pixel of it has the bit, set_rect) */
-    if (!m->textured && !m->semi && gp0_state.set_mask && !ui_mode && !menu_state && !in_window_packets(psx_gpu_packet))
+    if (!m->textured && !m->semi && gp0_state.set_mask && !ui_mode && !menu_state && !psx_wide_pass &&
+        !in_window_packets(psx_gpu_packet))
         set_add(imax(v->x, cx0), imax(v->y, cy0), imin(v->x + w, cx1), imin(v->y + h, cy1));
     if (clear) clear_cpu(cx0, cy0, cx1, cy1, was_ok);
 }
@@ -4486,7 +4574,7 @@ int gxh_bg_unit(const unsigned int *head, int count, const unsigned char *sprite
 }
 static int in_window_packets(const void *p);
 /* (the plain case: the scene's mirror in 2D, no outlines, no menu) */
-static inline int bg_plain(void) { return !ui_mode && !stereo_on && !ctr_outline && menu_state != 2; }
+static inline int bg_plain(void) { return !ui_mode && !stereo_on && !ctr_outline && menu_state != 2 && !psx_wide_on; }
 /* one tile (t: its page word, then the sprite's three) inside the scissor sc, as r_rect and emit would draw it; 0: not
  * this way (its texels wrap past its page's edge) */
 PORT_HOT_PRIM static int bg_tile(const unsigned t[4], const u16 sc[4]) {
@@ -5565,7 +5653,7 @@ static float top_scale(int w, int h) {
 static void draw_to_top(C3D_RenderTarget *rt, C3D_Tex *src, int sx, int sy, int w, int h, int fw, int fh, int edge) {
     float s = top_scale(fw, fh); /* (the frame's scale; h lines of it shown, in the middle: the ending's vignettes) */
     int dw = (int)(fw * s + 0.5f), dh = (int)(h * s + 0.5f), e = (int)(edge * s + 0.5f);
-    C3D_RenderTargetClear(rt, C3D_CLEAR_ALL, 0x000000FF, 0);
+    C3D_RenderTargetClear(rt, C3D_CLEAR_ALL, SCREEN_BLACK, 0);
     C3D_FrameDrawOn(rt);
     if (s > 1.0f) C3D_TexSetFilter(src, GPU_LINEAR, GPU_LINEAR);
     screen_quad_scaled(rt, src, K_BLIT, NO_BLEND, 0xFFFFFFFF, sx, sy, w, h, (400 - dw) / 2 + e, (240 - dh) / 2, dw - 2 * e,
@@ -5968,7 +6056,7 @@ void ctr_hud_draw_top(int slot, int x, int y, int w, int h, int dw, int dh) {
 static void present_bottom(const PsxDisplayInfo *d, int w, int h) {
     int k = shown_layer;
     ctr_ui_oy = (240 - h) / 2;
-    C3D_RenderTargetClear(bottom_rt, C3D_CLEAR_ALL, 0x000000FF, 0);
+    C3D_RenderTargetClear(bottom_rt, C3D_CLEAR_ALL, SCREEN_BLACK, 0);
     C3D_FrameDrawOn(bottom_rt);
     if (d->rgb24 && k < 0) return; /* (a movie: black, unless the bottom screen drew for it: the boot card) */
     if (menu_state == 3) { /* the card game: the frame itself, to touch */
@@ -6317,6 +6405,8 @@ void ctr_present(long frame) {
         /* (and for HOLD_LAG presents after: the picture lags the windows' state, a box just closed still shrinking in it) */
         int hold = have_freeze && (busy || port_windows_quiet() < HOLD_LAG) && unsettled < 30;
         unsettled = hold ? unsettled + 1 : 0;
+        /* (the scene drawn wide: its plane, 400x240, is what the top shows and what a menu keeps) */
+        int woy = 0, wk = psx_wide_shown(d.x, d.y, &woy);
         if (!menu_state && w >= 256 && !ctr_freeze_held && !closing && !hold) {
             /* (held: the battle's exit fade, battle_ui.c; a window shrinking: ui_split.c) */
             for (int eye = 0; eye < 2; eye++) {
@@ -6325,16 +6415,17 @@ void ctr_present(long frame) {
                 C3D_FVUnifSet(GPU_VERTEX_SHADER, u_stereo, 0, 1, 1, -0.5f);
                 set_tev(K_BLIT);
                 set_blend(NO_BLEND, 0);
-                C3D_Tex *src = &mirror_tex[stereo_on ? eye : 0];
+                C3D_Tex *src = wk >= 0 ? &wide_tex[wk][stereo_on ? eye : 0] : &mirror_tex[stereo_on ? eye : 0];
                 tex_bind(0, src);
                 set_texscale(src);
                 C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
                 Vtx *v = alloc_vtx(6);
-                quad(v, 0, 0, w, h, d.x, d.y, d.x + w, d.y + h, 0xFFFFFFFF);
+                if (wk >= 0) quad(v, 0, 0, WIDE_W, WIDE_H, 0, 0, WIDE_W, WIDE_H, 0xFFFFFFFF);
+                else quad(v, 0, 0, w, h, d.x, d.y, d.x + w, d.y + h, 0xFFFFFFFF);
                 draw_tris(v - vb, 6);
             }
-            freeze_w = w;
-            freeze_h = h;
+            freeze_w = wk >= 0 ? WIDE_W : w;
+            freeze_h = wk >= 0 ? WIDE_H : h;
             have_freeze = 1;
             GSEG(GS_FREEZE);
         }
@@ -6358,14 +6449,14 @@ void ctr_present(long frame) {
         else if (port_game_mode() != 1 || port_field_current()) field_after_battle = 0;
         for (int eye = 0; eye < (stereo_on ? 2 : 1); eye++) {
             if (menu_state == 3) { /* (the card game: its own top view, port/game/tm_ui.c, over black) */
-                C3D_RenderTargetClear(top_rt[eye], C3D_CLEAR_ALL, 0x000000FF, 0);
+                C3D_RenderTargetClear(top_rt[eye], C3D_CLEAR_ALL, SCREEN_BLACK, 0);
                 C3D_FrameDrawOn(top_rt[eye]);
                 (void)mag_rx;
                 (void)mag_ry;
             } else if (field_after_battle && port_game_mode() == 1) { /* (a field loading after a battle: black, as the battle left it. Its display
                 * is 224 lines of buffers the battle drew 218 of: the rows below showed, scaled to the top's 240, as a dim
                 * grey bar along its foot after the rewards; field_hud.c clears them once the field is in) */
-                C3D_RenderTargetClear(top_rt[eye], C3D_CLEAR_ALL, 0x000000FF, 0);
+                C3D_RenderTargetClear(top_rt[eye], C3D_CLEAR_ALL, SCREEN_BLACK, 0);
                 C3D_FrameDrawOn(top_rt[eye]);
             } else if (frozen && !port_rewards_skipped()) { /* a menu is up: the paused scene, dimmed to half (its panels
                                                               * are drawn over it after) */
@@ -6377,8 +6468,11 @@ void ctr_present(long frame) {
                 /* (the ending's vignettes: the scene without the black bar under it, at its size, in the middle; their
                  * subtitles are on the bottom screen: ui_split.c) */
                 int port_top_crop(void), crop = port_top_crop(), th = crop > 0 && crop < h ? crop : h;
-                draw_to_top(top_rt[eye], &mirror_tex[eye], d.x + edge, d.y, w - 2 * edge, th, w, h, edge);
-                outline_draw(eye, d.x, d.y, w, h, th);
+                if (wk >= 0) draw_to_top(top_rt[eye], &wide_tex[wk][eye], edge, 0, WIDE_W - 2 * edge, WIDE_H, WIDE_W, WIDE_H, edge);
+                else {
+                    draw_to_top(top_rt[eye], &mirror_tex[eye], d.x + edge, d.y, w - 2 * edge, th, w, h, edge);
+                    outline_draw(eye, d.x, d.y, w, h, th);
+                }
                 int port_top_fade(u8 rgb[3]);
                 u8 sub[3];
                 if (port_top_fade(sub)) screen_subtract(top_rt[eye], sub);
@@ -6691,7 +6785,7 @@ void ctr_render_dump(void) {
 
 #define DISPLAY_TRANSFER_FLAGS \
     (GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) | \
-     GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) | \
+     GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGB8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) | \
      GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO))
 
 /* The top screen in three buffers of our own (not citro3d's two). citro3d swaps a screen's two buffers as soon as the
@@ -6848,11 +6942,14 @@ void ctr_video_init(void) {
         mirror_rt[eye] = C3D_RenderTargetCreateFromTex(&mirror_tex[eye], GPU_TEXFACE_2D, 0, -1);
         if (eye == 0) mirror_depth = vramAlloc(VW * VH * 2);
         if (mirror_depth) C3D_FrameBufDepth(&mirror_rt[eye]->frameBuf, mirror_depth, GPU_RB_DEPTH16);
-        top_rt[eye] = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, -1);
+        /* (RGB8, as the screens are: nothing drawn on them reads its alpha (destination alpha is the mirror's mask bit),
+         * and the 96 KB each that alpha took, with the bottom screen's 75, made room in VRAM for the wide planes) */
+        top_rt[eye] = C3D_RenderTargetCreate(240, 400, GPU_RB_RGB8, -1);
         if (!top_fb[0]) C3D_RenderTargetSetOutput(top_rt[eye], GFX_TOP, eye ? GFX_RIGHT : GFX_LEFT, DISPLAY_TRANSFER_FLAGS);
     }
     for (int eye = 0; eye < 2; eye++) {
-        if (!C3D_TexInitVRAM(&freeze_tex[eye], UI_W, UI_H, GPU_RGB565)) port_fatal("no VRAM for the menu snapshot");
+        /* (in linear memory: drawn into and read once a present at most, and VRAM is needed for the wide planes) */
+        if (!C3D_TexInit(&freeze_tex[eye], UI_W, UI_H, GPU_RGB565)) port_fatal("no memory for the menu snapshot");
         C3D_TexSetFilter(&freeze_tex[eye], GPU_NEAREST, GPU_NEAREST);
         freeze_rt[eye] = C3D_RenderTargetCreateFromTex(&freeze_tex[eye], GPU_TEXFACE_2D, 0, -1);
     }
@@ -6870,8 +6967,18 @@ void ctr_video_init(void) {
         C3D_TexSetFilter(&page_tex, GPU_NEAREST, GPU_NEAREST);
         C3D_RenderTargetClear(page_rt, C3D_CLEAR_ALL, 0x000000FF, 0); /* (its alpha 1: the copies write colour) */
     }
-    bottom_rt = C3D_RenderTargetCreate(240, 320, GPU_RB_RGBA8, -1);
+    bottom_rt = C3D_RenderTargetCreate(240, 320, GPU_RB_RGB8, -1);
     C3D_RenderTargetSetOutput(bottom_rt, GFX_BOTTOM, GFX_LEFT, DISPLAY_TRANSFER_FLAGS);
+    /* the wide planes (psx_wide.h), in VRAM (citro3d makes render targets of nothing else): 1 MB, the menu snapshot's
+     * 512 KB moved to linear memory and the screens' alpha dropped for them */
+    for (int eye = 0; eye < 2; eye++)
+        for (int k = 0; k < WIDE_PLANES; k++) {
+            C3D_Tex *t = &wide_tex[k][eye];
+            if (!C3D_TexInitVRAM(t, WIDE_TW, WIDE_TH, GPU_RGBA5551)) continue;
+            C3D_TexSetFilter(t, GPU_NEAREST, GPU_NEAREST);
+            wide_rt[k][eye] = C3D_RenderTargetCreateFromTex(t, GPU_TEXFACE_2D, 0, -1);
+            if (wide_rt[k][eye]) C3D_RenderTargetClear(wide_rt[k][eye], C3D_CLEAR_ALL, 0x000000FF, 0);
+        }
     if (!vb || !staging) port_fatal("no linear memory for the renderer");
     /* the mirror starts as the shadow does: black, and current */
     for (int cy = 0; cy < CH; cy++)
@@ -6879,6 +6986,9 @@ void ctr_video_init(void) {
     cells_ver++;
     memset(cell_cols, 0, sizeof cell_cols);
     gp0_backend = &pica_backend;
+    if (wide_rt[WIDE_PLANES - 1][1]) psx_wide_ops = &ctr_wide_ops; /* (wide only with every plane made) */
+    port_log("renderer: wide planes %s\n", psx_wide_ops ? "made" : "not made");
+    psx_wide_wrap();
     if (mirror_depth) C3D_RenderTargetClear(mirror_rt[0], C3D_CLEAR_DEPTH, 0, 0);
     port_log("renderer: PICA200, %u KB linear, %u KB VRAM free%s%s\n", (unsigned)(linearSpaceFree() >> 10),
              (unsigned)(vramSpaceFree() >> 10), mirror_depth ? "" : " (no depth for the mirror: runs not reordered)",

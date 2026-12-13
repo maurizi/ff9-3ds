@@ -121,7 +121,8 @@ through the scratchpad are found through a per-frame table keyed by the word's v
 
 ### 4.4 Screens
 - **Top**: the scene (field, battle, world map, FMV), 400×240 per eye, the PS1 frame at 1:1 in 4:3, both edges
-  masked by the largest parallax in stereo (a floating window).
+  masked by the largest parallax in stereo (a floating window). The WIDE option draws the scene itself 400x240
+  (docs/widescreen.md): battles so far.
 - **Bottom**: the game's UI at 1:1 (being redesigned: docs/roadmap.md). UI is: the battle's VBlank list
   (`ContinueDraw`), and every packet the window system made (`win_drawAll` is wrapped: `port/game/ui_split.c`
   reports the packet range it filled). Those draw into one of two UI layers (one per PS1 framebuffer: a field's

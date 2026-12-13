@@ -35,6 +35,7 @@ int psx_softgpu_row_skip = -1;
 #define SG_HW_HOT
 #endif
 
+#include "psx_wide.h"
 #define VRAM_W 1024
 #define VRAM_H 512
 
@@ -65,6 +66,10 @@ static void mark_span(int y, int x0, int x1) {
 static inline u16 *px(int x, int y) {
     return &psx_vram[(y & (VRAM_H - 1)) * VRAM_W + (x & (VRAM_W - 1))];
 }
+/* where pixels are written: VRAM, or a wide plane (psx_wide.h: the second pass of a primitive drawn into a frame) as
+ * VRAM's shape, 1024 wide. Textures and CLUTs are read from VRAM either way (px) */
+static inline u16 *dvram(void) { return psx_wide_pass ? psx_wide_plane(psx_wide_pass - 1) : psx_vram; }
+static inline u16 *dpx(int x, int y) { return &dvram()[(y & (VRAM_H - 1)) * VRAM_W + (x & (VRAM_W - 1))]; }
 
 #ifndef PORT_SOFTGPU_REFERENCE
 /* Mode 1 for two 15-bit colours (bit 15 clear): each channel's sum, 31 where it carries out */
@@ -249,7 +254,7 @@ static inline void plot(const Gp0Mode *m, int x, int y, int r, int g, int b, int
         index = (y - target.y)*target.w + x - target.x;
         d = target.pixels + index;
         if (gp0_state.check_mask && !target.known[index]) return;
-    } else d = px(x, y);
+    } else d = dpx(x, y);
     if (gp0_state.check_mask && (*d & 0x8000)) {
         return;
     }
@@ -584,7 +589,7 @@ static inline __attribute__((always_inline)) void semi4_loop(u16 *dst, int width
         if (!(opaque >> i & 1)) continue;
         u16 t = s4.clut[i], c;
         if (!t) continue;
-        int bias = offsets[((y & 3) << 2) | ((dst - psx_vram) & 3)];
+        int bias = offsets[((y & 3) << 2) | ((dst - dvram()) & 3)];
         int cr = ((t & 31) * s4.r >> 4) + bias, cg = (((t >> 5) & 31) * s4.g >> 4) + bias,
             cb = (((t >> 10) & 31) * s4.b >> 4) + bias;
         cr = cr < 0 ? 0 : cr > 255 ? 255 : cr;
@@ -810,34 +815,34 @@ static SG_POLY_HOT void triangle(const Gp0Mode *m, const Gp0Vtx *a, const Gp0Vtx
 #ifndef PORT_SOFTGPU_REFERENCE
         if (dither_indexed && right <= VRAM_W) {
             if (right > left) {
-                poly_row_dither_indexed(m, psx_vram + (y & 511) * 1024 + left, right - left, u, v, dudx, dvdx,
+                poly_row_dither_indexed(m, dvram() + (y & 511) * 1024 + left, right - left, u, v, dudx, dvdx,
                                         gp0_state.set_mask ? 0x8000 : 0, left, y);
             }
         } else if (dither_semi && right <= VRAM_W) {
             if (right > left)
-                poly_row_dither_semi(m, psx_vram + (y & 511) * 1024 + left, right - left, u, v, dudx, dvdx,
+                poly_row_dither_semi(m, dvram() + (y & 511) * 1024 + left, right - left, u, v, dudx, dvdx,
                                      gp0_state.set_mask ? 0x8000 : 0, left, y);
         } else if (semi_small == 2 && right <= VRAM_W) {
             if (right > left)
-                poly_row_semi4(psx_vram + (y & 511) * 1024 + left, right - left, u, v, dudx, dvdx,
+                poly_row_semi4(dvram() + (y & 511) * 1024 + left, right - left, u, v, dudx, dvdx,
                                gp0_state.set_mask ? 0x8000 : 0, y);
         } else if (semi_small && right <= VRAM_W) {
             if (right > left)
-                poly_row_semi_small(m, psx_vram + (y & 511) * 1024 + left, right - left, u, v, dudx, dvdx,
+                poly_row_semi_small(m, dvram() + (y & 511) * 1024 + left, right - left, u, v, dudx, dvdx,
                                     gp0_state.set_mask ? 0x8000 : 0, left, y, flat_r, flat_g, flat_b, dither);
         } else if (untextured && right <= VRAM_W) {
             if (right > left) {
                 if (m->gouraud)
-                    poly_row_untextured(m, psx_vram + (y & 511) * 1024 + left, right - left, r, g, bl, drdx, dgdx,
+                    poly_row_untextured(m, dvram() + (y & 511) * 1024 + left, right - left, r, g, bl, drdx, dgdx,
                                         dbdx, dither, gp0_state.set_mask ? 0x8000 : 0, left, y);
                 else
-                    poly_row_untextured(m, psx_vram + (y & 511) * 1024 + left, right - left, a->r << 16, a->g << 16,
+                    poly_row_untextured(m, dvram() + (y & 511) * 1024 + left, right - left, a->r << 16, a->g << 16,
                                         a->b << 16, 0, 0, 0, dither, gp0_state.set_mask ? 0x8000 : 0, left, y);
                 if (marks) mark_span(y, left, right);
             }
         } else if (fast_textured && right <= VRAM_W) { /* rows past x 1023 wrap per pixel: general path */
             if (right > left)
-                poly_row_textured(m, psx_vram + (y & 511) * 1024 + left, right - left, u, v, dudx, dvdx,
+                poly_row_textured(m, dvram() + (y & 511) * 1024 + left, right - left, u, v, dudx, dvdx,
                                   gp0_state.set_mask ? 0x8000 : 0, modulate, flat_r, flat_g, flat_b, dither, left, y);
         } else if (!m->gouraud) {
             for (int x = left; x < right; x++) {
@@ -1167,7 +1172,7 @@ static __attribute__((noinline)) int window_rows(const Gp0Mode *m, int u0, int v
     for (int y = y0; y < y1; ++y) {
         unsigned tv = ((((unsigned)v0 + (unsigned)y) & keep_y) | window_y) & 255;
         const u16 *row = psx_vram + ((m->ty + tv) & 511) * 1024 + m->tx;
-        u16 *dst = psx_vram + y * 1024 + x0;
+        u16 *dst = dvram() + y * 1024 + x0;
         unsigned cursor = (unsigned)u0 + (unsigned)x0, left = (unsigned)(x1 - x0);
         while (left) {
             unsigned u = ((cursor & keep_x) | window_x) & 255;
@@ -1242,7 +1247,7 @@ static __attribute__((noinline)) int rect_rows(const Gp0Mode *m, int u0, int v0,
                    ((unsigned)m->clut_y < (unsigned)y1 && (unsigned)m->clut_y >= (unsigned)y0 &&
                     (unsigned)m->clut_x < (unsigned)x1 && m->clut_x + entries > (unsigned)x0))) return 0;
     const u16 *src = psx_vram + ty0 * 1024 + tx0, *cl = psx_vram + m->clut_y * 1024 + m->clut_x;
-    u16 *dst = psx_vram + y0 * 1024 + x0;
+    u16 *dst = dvram() + y0 * 1024 + x0;
     u16 mask = gp0_state.set_mask ? 0x8000 : 0;
     unsigned lead = u & (m->depth ? 1 : 3);
     if (m->semi) { rect_rows_semi(src, cl, dst, lead, width, rows, mask, m->depth, m->abr, direct); return 1; }
@@ -1267,7 +1272,7 @@ static inline __attribute__((always_inline)) void sprite_rows(
     for(int y=y0;y<y1;y++) {
         unsigned tv=((((unsigned)v0+(unsigned)y)&keep_y)|window_y)&255;
         const u16 *row=psx_vram+(((m->ty+tv)&511)*1024);
-        u16 *dst=psx_vram+y*1024+x0;
+        u16 *dst=dvram()+y*1024+x0;
         unsigned cursor=(unsigned)u0+(unsigned)x0;
         if(m->depth<2 && !effects && fast_indexed_row(m, row, (unsigned)((m->ty+tv)&511), dst, y, x0, x1,
                                                       cursor, keep_x, window_x, mask, direct))
@@ -1342,7 +1347,7 @@ static __attribute__((noinline)) void tinted_rows(const Gp0Mode *m, const Gp0Vtx
     for (int y = y0; y < y1; y++) {
         unsigned tv = ((((unsigned)v0 + (unsigned)y) & keep_y) | window_y) & 255;
         const u16 *row = psx_vram + (((m->ty + tv) & 511) * 1024);
-        u16 *dst = psx_vram + y * 1024 + x0;
+        u16 *dst = dvram() + y * 1024 + x0;
         unsigned cursor = (unsigned)u0 + (unsigned)x0;
         for (int x = x0; x < x1; x++, cursor++, dst++) {
             unsigned u = ((cursor & keep_x) | window_x) & 255;
@@ -1391,7 +1396,7 @@ static __attribute__((noinline)) void tile_semi(const Gp0Mode *m, const Gp0Vtx *
     const u32 c2 = c | (u32)c << 16, setm2 = setm | (u32)setm << 16;
     const int abr = m->abr, check = gp0_state.check_mask;
     for (int y = y0; y < y1; ++y) {
-        u16 *row = px(x0, y);
+        u16 *row = dpx(x0, y);
         int x = x0;
         if (!check) {
             if ((x & 1) && x < x1) { *row = (u16)(blend(*row, c, abr) | setm); ++row; ++x; }
@@ -1434,7 +1439,7 @@ static void sg_rect(const Gp0Mode *m, const Gp0Vtx *v, int w, int h) {
         u16 c = (r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10)
               | (gp0_state.set_mask ? 0x8000 : 0);
         for (int y=y0; y<y1; ++y) {
-            u16 *row = px(x0,y);
+            u16 *row = dpx(x0,y);
             for (int x=x0; x<x1; ++x) *row++ = c;
         }
         port_profile_draw_end(1,profile_start);
@@ -1500,4 +1505,6 @@ const Gp0Backend psx_softgpu = {sg_poly, sg_line, sg_rect, 0, 0, 0, 0, 0};
 /* PC --render / DS debug: rasterise into the VRAM shadow */
 void psx_softgpu_enable(int on) {
     gp0_backend = on ? &psx_softgpu : 0;
+    psx_wide_ops = on ? &psx_wide_soft_ops : 0;
+    psx_wide_wrap();
 }

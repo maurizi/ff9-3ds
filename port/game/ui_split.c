@@ -308,6 +308,13 @@ int port_fade_busy(void) {
     return fade_isActive();
 }
 
+/* whether the top screen's scene is drawn wide (psx_wide.h, docs/widescreen.md): TOP SCREEN set to WIDE, in a battle
+ * (the world map and fields to follow) */
+int port_wide_wanted(void) {
+    int port_setting_get(int k);
+    return port_setting_get(1) == 2 && g_gameState && g_gameState->mode == GS_MODE_BATTLE;
+}
+
 /* the game's mode (g_gameState->mode: 1 field, 2 battle, 3 world map, ...) */
 int port_game_mode(void) {
     return g_gameState ? g_gameState->mode : 0;

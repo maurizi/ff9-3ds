@@ -475,7 +475,7 @@ static const struct { int set; const char *name; int n; const char *choice[5]; }
     {SET_BUBBLES, TX("FIELD ICONS", "ICONOS", "ICONE", "SYMBOLE", "ICONES", "\xB1\xB2\xBA\xDD"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
     {SET_TURBO, TX("TURBO TEXT", "TEXTO TURBO", "TESTO TURBO", "TURBOTEXT", "TEXTE TURBO", "\xC0\xB0\xCE\xDE"), 2, {TX("OFF", "NO", "NO", "AUS", "NON", "\xB5\xCC"), TX("ON", "S#I", "S$I", "AN", "OUI", "\xB5\xDD")}},
     {SET_DEPTH, TX("3D DEPTH", "EFECTO 3D", "EFFETTO 3D", "3D TIEFE", "EFFET 3D", "3D@\xC9\xC2\xD6\xBB"), 3, {TX("LOW", "BAJO", "BASSO", "NIEDRIG", "BASSE", "@\xD6\xDC\xB2"), TX("NORMAL", "NORMAL", "NORMALE", "NORMAL", "NORMALE", "@\xCC\xC2\xB3"), TX("HIGH", "ALTO", "ALTO", "HOCH", "HAUTE", "@\xC2\xD6\xB2")}},
-    {SET_SHARP, TX("TOP SCREEN", "PANTALLA SUP.", "SCHERMO SUP.", "OBERER BS", "ECRAN HAUT", "@\xB3\xB4\xB6\xDE\xD2\xDD"), 2, {TX("FIT", "AJUSTAR", "ADATTA", "ANPASSEN", "ADAPTE", "\xCC\xA8\xAF\xC4"), TX("SHARP", "N#ITIDO", "NITIDO", "SCHARF", "NET", "\xBC\xAC\xB0\xCC\xDF")}},
+    {SET_SHARP, TX("TOP SCREEN", "PANTALLA SUP.", "SCHERMO SUP.", "OBERER BS", "ECRAN HAUT", "@\xB3\xB4\xB6\xDE\xD2\xDD"), 3, {TX("FIT", "AJUSTAR", "ADATTA", "ANPASSEN", "ADAPTE", "\xCC\xA8\xAF\xC4"), TX("SHARP", "N#ITIDO", "NITIDO", "SCHARF", "NET", "\xBC\xAC\xB0\xCC\xDF"), TX("WIDE", "ANCHA", "LARGO", "BREIT", "LARGE", "\xDC\xB2\xC4\xDE")}},
     {-1, NULL, 0, {NULL}},
     {-1, NULL, 0, {NULL}},
     {SET_MUSIC, TX("MUSIC", "M#USICA", "MUSICA", "MUSIK", "MUSIQUE", "BGM"), OPT_SLIDER, {NULL}},

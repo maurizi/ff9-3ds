@@ -136,6 +136,7 @@ void psx_softgpu_enable(int on);
 extern unsigned short *psx_vram;
 
 #include "psx_display.h"
+#include "psx_wide.h"
 
 /* A VRAM area as a binary PPM (15-bit BGR expanded to 24-bit RGB): the displayed one, or all of it. */
 static void dump_area(const char *name, int x0, int y0, int w, int h, int rgb24) {
@@ -161,9 +162,27 @@ static void dump_area(const char *name, int x0, int y0, int w, int h, int rgb24)
     fclose(f);
 }
 
+static int wide_shown = -1; /* the wide plane the display shows (psx_wide.h), checked each frame */
 static void dump_frame(void) {
     PsxDisplayInfo d;
     psx_gpu_display_info(&d);
+    if (wide_shown >= 0) { /* (the scene drawn wide: its plane, 400x240) */
+        char path[256];
+        snprintf(path, sizeof path, "%s/frame_%06ld.ppm", dump_dir, frames);
+        FILE *f = fopen(path, "wb");
+        if (!f) return;
+        const unsigned short *p = psx_wide_plane(wide_shown);
+        fprintf(f, "P6\n%d %d\n255\n", WIDE_W, WIDE_H);
+        for (int y = 0; y < WIDE_H; y++)
+            for (int x = 0; x < WIDE_W; x++) {
+                unsigned short c = p[y * 1024 + x];
+                unsigned char rgb[3] = {(unsigned char)((c & 31) << 3), (unsigned char)(((c >> 5) & 31) << 3),
+                                        (unsigned char)(((c >> 10) & 31) << 3)};
+                fwrite(rgb, 1, 3, f);
+            }
+        fclose(f);
+        return;
+    }
     dump_area("frame", d.x, d.y, d.w ? d.w : 320, d.h ? d.h : 240, d.rgb24);
 }
 
@@ -210,6 +229,7 @@ void plat_wait_frame(void) {
         PsxDisplayInfo d;
         psx_gpu_display_info(&d);
         if (d.x != shown_x || d.y != shown_y) { shown_x = d.x; shown_y = d.y; btlui_check_frame(); }
+        wide_shown = psx_wide_shown(d.x, d.y, NULL);
     }
     if (dump_every && frames % dump_every == 0) {
         dump_frame();

@@ -1,0 +1,85 @@
+# Widescreen top screen (issue #10)
+
+The top screen is 400x240. Today it shows the PS1's 320-wide frame either scaled to the screen's height ("fit":
+343x240 from a 320x224 field, filtered, so soft, with 28-pixel bars) or at 1:1 ("sharp": 40-pixel bars, and 8 or 11
+lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in the margins, nothing scaled.
+
+## What the game assumes (surveyed 2026-12-12)
+
+- One macro, `SCREEN_W 320` (decomp `include/res_ids.h:118`), plus `FLD_SCREEN_CX/CY` and `WM_SCREEN_CX`.
+- **Framebuffers sit side by side** (`game_setScreenHeight`, `main/gamestate.c:71-123`): draw buffers at (0,0) and
+  (320,0), 320 x h (224 field, 218 battle and world map). From x 640 on, VRAM holds the game's data (still images at
+  0x280, effects at 0x300, font at 0x380, UI sheet at 0x3C0). A wider frame cannot be drawn in VRAM, or in the
+  mirror, which is VRAM 1:1.
+- **3D is projected by the GTE** with the game's OFX/OFY and H, and is not culled by screen x: battle models and the
+  battle background (NCLIP and OT depth only), field models (`fld_collectVisibleModels` takes every actor). The GTE
+  clamps SX/SY to -1024..1023, far outside 400.
+- **World map** blocks are chosen by projecting cell outlines against `g_worldBlockCullRects` (x -30..350 or
+  -10..330; `ovl_0c` data), capped at 16-17 blocks. The sky is a 3D mesh. `world_faces.c`'s `WF_CULL` drops faces
+  with all x < 0.
+- **Field backgrounds**: plain layers are culled at `tx < -15 || tx >= SCREEN_W` (`fldbg_drawOverlay`,
+  tu_800B61A4.c:3084), loop/skew layers to their viewport. The scroll is clamped to centre limits made for a
+  half-width of 160 (`fldbg_setScrollLimits`: `min+160`, `width-160`; the files' `BgCamera` limits are already
+  centre values).
+- **Fixed-width 2D**: fades follow `disp.w` (`fadeFlat_draw`); the battle tint is 8 tiles of 80x110; the encounter
+  swirl, pause tiles and some battle effects use 320/160; battle effects copy and sample the displayed buffer
+  (`btlfx_copyDisplayToDraw`, `btlfx_drawScreenGrid`, `fxm_captureScreen`).
+
+## Memoria (the PC version's mod) for comparison
+
+- Battles: frustum widened horizontally only. Most of its widescreen bugs were battle effects that assumed 4:3
+  (full-screen quads, screen grabs and blur at 320): fixed one by one.
+- Fields: a table of each field's background width; a field no wider than the screen is pillarboxed, one between
+  320 and the screen width is widened to its own width. The script's scroll limits are pulled in by (W-320)/2.
+- Scripted reveals: actors placed or walking "off screen" become visible in the margins. Memoria mostly forces 4:3
+  for those moments rather than editing scripts: 29 entries keyed on field + scenario counter (+ map-index
+  variable), 28 per-camera widths, a handful of script patches (field 2220's BGVPORT, NPC walk targets on 1550,
+  1815, 1901, 2600, 2651; the Treno gates on 908/1908; field 103). Pop-ins in the margins are still its most
+  reported widescreen bug (Memoria issues #1261, #879, #842).
+
+## Status
+- 2026-12-12: battles are wide (TOP SCREEN: WIDE). PC host (`--dump`, `FF9_SET=sharp=2`, passed into the container
+  with `FF9DS_DOCKER_ARGS="-e FF9_SET=sharp=2"`) and the 3DS (Azahar: battle 336 at full speed). Not yet: the
+  fixed-width battle effects, the world map, fields; the 3DS's fast paths (poly1, sprite16, chains, background runs)
+  are off while wide, to be put back for the wide pass.
+
+## Design
+
+### Renderer: wide planes (port/psx/wide.c, psx_wide.h)
+- A plane per framebuffer (two), 400x240, the frame's (0,0) at (40, (240 - h) / 2). The decoder's backend is wrapped:
+  a primitive drawn into a frame (its drawing area inside the frame PutDrawEnv set) is drawn as before, into VRAM (the
+  mirror), and again into the plane, shifted, with the area's edges that are the frame's moved to the plane's. So
+  VRAM keeps the PS1's frame exactly (screen grabs, the swirl, readbacks see what they always did) and the plane
+  gets the scene past the frame's edges. An untextured primitive across the whole area (clears, fades, tints) is
+  stretched across the plane.
+- Fills, VRAM copies and loads touching a frame (gpu.c) are repeated in its plane: a copy between frames with the
+  margins its edges reach (the battle's display-to-draw copy in strips).
+- Host: the software renderer draws the second pass into a 1024-wide buffer (dvram in softgpu.c); `--dump` writes
+  the plane. 3DS: a render target per plane and eye (target 5 + k), RGBA5551 like the mirror, drawn in the same
+  passes with the mirror's blending and mask rules; no depth buffer (runs are the mirror's alone). VRAM: 1 MB, made
+  by moving the menu snapshot to linear memory and the screens' targets to RGB8 (no alpha: nothing reads it).
+- The present draws the shown frame's plane 1:1 (and the menu snapshot is taken from it); the stereo floating window
+  masks its outer edges as before.
+- Costs: every primitive in a frame is drawn twice (on the 3DS a second batch; the GPU's fill doubles for the scene).
+
+### Per mode
+1. **Battles**: wide by the target alone (no x culling). Then the fixed-width effects: the tint tiles, flashes,
+   ripple grid and screen grabs, found by playing the effect list (`tools/sweep.py`'s battle side).
+2. **World map**: widen `g_worldBlockCullRects` (data in the overlay: patched after it loads), `WF_CULL`, and check
+   the block cap (16-17 of 20 slots) still covers the wider view.
+3. **Fields**, per field, only where the background is wider than 320 (or taller than 224): the plain-layer cull
+   widened, the scroll limits pulled in by 40 (centred when the background is narrower than 400), the rest
+   pillarboxed. Then the scripted-reveal list (Memoria's entries, plus a debug log of actors shown, hidden or
+   moved while in the margins to find the ones it lacks).
+4. **Menus**: the top screen's snapshot of the scene is taken from the wide target, so it is wide too; the port's own
+   top views over it (item list, Equip's model, Status) are already drawn in 400x240 and can use the margins.
+   **Card game**: its top view is the port's own (tm_ui.c, 400x240 over black): laid out for the width.
+   **Movies**: 4:3 centred (they are 320 wide).
+
+### Option
+TOP SCREEN gets a third value, WIDE (FIT, SHARP, WIDE), default WIDE once fields are done.
+
+## Scale (decided 2026-12-12)
+1:1 everywhere: 400x240 of PS1 pixels, nothing scaled or filtered. Battles and the world map show about 25% more
+width and 10% more height than the PS1 (at the PS1's size, so about 10% smaller than "fit"); fields show more where
+their backgrounds have it.
