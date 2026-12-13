@@ -139,7 +139,10 @@ static void spread_xy(int *x, int *y, int n, const int a[4], const int pa[4], in
         }
         return;
     }
-    const int whole_x = x0 <= a[0] && x1 >= a[2], whole_y = y0 <= a[1] && y1 >= a[3];
+    /* (across the whole area: an upright rectangle or a triangle. Not a turned quad: its outermost corners moved, the
+     * screen wipe's two halves came apart along their seam) */
+    const int whole_ok = upright || n == 3;
+    const int whole_x = whole_ok && x0 <= a[0] && x1 >= a[2], whole_y = whole_ok && y0 <= a[1] && y1 >= a[3];
     const int to_l = whole_x || (upright && x0 == a[0]), to_r = whole_x || (upright && (x1 == a[2] || x1 == a[2] - 1));
     const int to_t = whole_y || (upright && y0 == a[1]), to_b = whole_y || (upright && (y1 == a[3] || y1 == a[3] - 1));
     if (to_l || to_r)

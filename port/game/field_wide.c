@@ -189,6 +189,13 @@ void port_field_wide_mask(void) {
 #define ANY (-5)
 void port_log(const char *fmt, ...);
 #define STORY ((int)g_evtGlobalVars.h[0])
+/* FF9_WIDE_NOFIX=1 (host, tools/wide_scenes.py): Memoria's fixes off, to see each scene without them */
+static int nofix(void) {
+    static int v = -1;
+    if (v < 0) { char *getenv(const char *); const char *e = getenv("FF9_WIDE_NOFIX"); v = e && *e == '1'; }
+    return v;
+}
+static int fixes_on(void) { return wide_now() && !nofix(); }
 static int field_id(void) { return g_gameState && g_gameState->gameData ? g_gameState->gameData->fieldId : -1; }
 
 static const s16 narrow_scenes[][3] = { /* field, map index, story counter (NarrowMapList.RestrictedWidthScenesList) */
@@ -229,7 +236,7 @@ static const s16 start_fix[][7] = {
     {2651, 10890, 4, 1449, -6844, 1749, -7244},   /* Mikoto appears in frame */
 };
 void port_wide_pos(const EvtObject *o, s32 *x, s32 *z) {
-    if (!wide_now() || !o) return; /* (wide_now: a field's setup runs before its first draw) */
+    if (!fixes_on() || !o) return; /* (not port_fldwide_x: a field's setup runs before its first draw) */
     const int field = field_id(), story = STORY;
     for (unsigned i = 0; i < sizeof start_fix / sizeof start_fix[0]; i++) {
         const s16 *f = start_fix[i];
@@ -253,7 +260,7 @@ static const s16 walk_fix[][9] = {
     {2173, 9050, 6, -2612, 1558, -3900, 2558, -3500, 0},
 };
 void port_wide_walk(EvtObject *o, s32 *x, s32 *z) {
-    if (!wide_now() || !o) return; /* (wide_now: a field's setup runs before its first draw) */
+    if (!fixes_on() || !o) return; /* (not port_fldwide_x: a field's setup runs before its first draw) */
     const int field = field_id(), story = STORY;
     for (unsigned i = 0; i < sizeof walk_fix / sizeof walk_fix[0]; i++) {
         const s16 *f = walk_fix[i];
@@ -273,19 +280,23 @@ void port_wide_walk(EvtObject *o, s32 *x, s32 *z) {
 }
 /* walk targets in 3D (op 0xA2): Quina runs to eat the Moogle (field 1550) */
 void port_wide_walk3(const EvtObject *o, s32 *x) {
-    if (!wide_now() || !o || field_id() != 1550) return;
-    if ((o->scriptIdx == 18 && *x == 1798) || (o->scriptIdx == 2 && *x == 1797)) *x = 2800;
+    if (!fixes_on() || !o || field_id() != 1550) return;
+    if ((o->scriptIdx == 18 && *x == 1798) || (o->scriptIdx == 2 && *x == 1797)) {
+        static const void *logged;
+        if (logged != o) port_log("wide: field 1550, script %d walks to 2800 (was %d)\n", o->scriptIdx, (int)*x), logged = o;
+        *x = 2800;
+    }
 }
 /* camera bounds (op 0x1E): field 2220, the Desert Palace, its hidden path seen too soon */
 void port_wide_bounds(s32 *min_x) {
-    if (wide_now() && field_id() == 2220 && *min_x == 154) *min_x = 544;
+    if (fixes_on() && field_id() == 2220 && *min_x == 154) port_log("wide: field 2220, camera bounds from 544\n"), *min_x = 544;
 }
 /* object flags (op 0x93): field 103's square hides its NPCs (uids 6-17: the jump rope among them) once off the PS1's
  * screen; wide, they would vanish in view. The flags as they were (port_wide_flags_saved) kept */
 int port_wide_flags_saved;
 int port_wide_cflag(const EvtObject *o, int flags) {
-    if (wide_now() && field_id() == 103 && flags == 14 && o && o->uid >= 6 && o->uid <= 17)
-        return port_wide_flags_saved;
+    if (fixes_on() && field_id() == 103 && flags == 14 && o && o->uid >= 6 && o->uid <= 17)
+        return port_log("wide: field 103, uid %d left shown\n", o->uid), port_wide_flags_saved;
     return flags;
 }
 
@@ -308,7 +319,9 @@ static void bars_draw(void) {
 /* each field frame, after the background is drawn (field_bg.c) */
 void port_field_wide_actors(void) {
     if (!port_fldwide_x || !g_fieldBgData) { bar_w[0] = bar_w[1] = 0; return; }
-    const int on = narrow_scene();
+    const int on = !nofix() && narrow_scene();
+    static int was;
+    if (on != was) port_log("wide: field %d, scene %s 4:3\n", field_id(), on ? "seen" : "no longer"), was = on;
     for (int s = 0; s < 2; s++) bar_w[s] = on ? WIDE_X : bar_w[s] > 8 ? bar_w[s] - 8 : 0;
     bars_draw();
 }

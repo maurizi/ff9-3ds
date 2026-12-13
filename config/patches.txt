@@ -242,3 +242,5 @@ src/main/event.c |         if (evt_moveObjectTo(operand0, operand1, operand2, EV
 src/main/event.c |         fldbg_setScrollLimits(operand0, operand1, operand2, operand3, evt_getArg16_inline()); |         port_wide_bounds(&operand1); fldbg_setScrollLimits(operand0, operand1, operand2, operand3, evt_getArg16_inline()); | 1
 src/main/event.c |         g_evtActor->flags &= ~EVT_OBJ_SCRIPT_BITS; |         port_wide_flags_saved = g_evtActor->flags & EVT_OBJ_SCRIPT_BITS; g_evtActor->flags &= ~EVT_OBJ_SCRIPT_BITS; | 1
 src/main/event.c |         g_evtActor->flags |= evt_getArg8_inline() & EVT_OBJ_SCRIPT_BITS; |         g_evtActor->flags |= port_wide_cflag(g_evtActor, evt_getArg8_inline()) & EVT_OBJ_SCRIPT_BITS; | 1
+# Widescreen: the screen wipe (two turned halves over a circle round the frame's centre) reaching the wide view's corners.
+src/main/fade.c |     radius = SquareRoot0(hw * hw + hh * hh); |     radius = SquareRoot0(hw * hw + hh * hh); { extern int psx_wide_on; if (psx_wide_on) radius = SquareRoot0((hw + 40) * (hw + 40) + (hh + 11) * (hh + 11)); } | 1
