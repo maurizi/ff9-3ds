@@ -92,8 +92,13 @@ static inline __attribute__((always_inline)) s32 wf_mesh(u8 *o, s32 pkt, s32 ot,
     alt[1] = src[1];
     alt[2] = src[2];
     /* (a new frame's first block: the other buffer's chains start afresh. Chains only reached by the walk's 24-bit
-     * links: in psx_ram's 16 MB window, else none) */
+     * links: in psx_ram's 16 MB window, else none. The markers' range is the field's while a field is drawn
+     * (field_bg.c): back on the world map from one, the range is taken again and both buffers' chains start afresh,
+     * whichever buffer the world map's first frame is. It kept the field's when that buffer was the one of its last
+     * frame before the field, and the walk stopped at the first chain as a link outside known buffers: issue 14,
+     * leaving field 1600 a second time) */
     const int buf = *g_worldBufIndex & 1;
+    if (psx_ot_marker_lo != (const unsigned char *)wf_chains) wf_buf = -1, wf_nchains[0] = wf_nchains[1] = 0;
     if (buf != wf_buf) {
         wf_buf = buf;
         wf_nchains[buf] = 0;
