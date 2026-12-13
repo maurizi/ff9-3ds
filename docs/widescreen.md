@@ -82,6 +82,23 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   values every margin actor was one (field 103's jump-rope girls: ordinary NPCs the PS1 shows once it scrolls).
   Exits (an actor vanishing in a margin) are logged only (FF9_WIDE_LOG=1 on the host); FF9_WIDE_HOLD_ALL=1 and
   FF9_WIDE_TEST_BAR=N are host tests of the hold and the bar.
+- 2026-12-13, compared with Memoria (a clone of Albeoris/Memoria, read for its approach; nothing of it is in this
+  tree but the table of scenes below, as data). Memoria works scene by scene: whole scenes forced 4:3
+  (NarrowMapList.RestrictedWidthScenesList: field, map index, story counter), per-camera and per-field widths, and in
+  EventEngine.DoEventCode some 15 actors' start positions and 20 walk targets moved further out ("seen too soon",
+  exits), a few actors made invisible at the screen's edge, field 2220's camera bounds; loop and parallax layers
+  stretched or re-anchored in some 25 fields (its widths are 500 and more). Its cases came from play; ours
+  generalise them without changing a scene's positions or timing:
+  - in a scene (the player without control), actors standing in a margin as the field's setup ends are held (its
+    "seen too soon": fields 1811, 1815, 1816 at its story values), and a scene that holds any, or has an actor walk
+    past the PS1's columns to a point in a margin (its exits; evt_moveObjectTo's target, config/patches.txt), is seen
+    4:3: both bars up until the scene ends (no bar coming and going, nor one off centre), the actors behind them
+    drawn;
+  - its forced-4:3 scenes as a table (field_wide.c narrow_scenes; the map index is global var h[1]);
+  - its per-field widths need nothing here: the mask covers what lies outside the background or outside the PS1's
+    reach. Its stretched layers' fields (312, 805, 1108, 1651, 1660, 2251, 2600-2607, 2651, 2660, 2851, 2922, 2923)
+    look whole at 400 wide (the host, the sweep's story values).
+  Exits are untested on a real scene (Memoria's are in Active Time Events the scenarios don't start).
 - 2026-12-13: battle effects. The sweep's 156 spells played wide on the host (a dump every 20 frames, each scored for
   a seam at the PS1 frame's edges, plane columns 40 and 359): 46 had one. Most were washes and flashes made of upright
   untextured rectangles across the frame (8 tiles of 80x110 and the like), each short of the whole area, so not

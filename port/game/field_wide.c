@@ -184,19 +184,26 @@ void port_field_wide_mask(void) {
  * - once it moves it is drawn, and that side's margin is covered by a black bar until it is in the PS1's columns: it
  *   walks in from the bar's edge as it walked in from the PS1's screen edge. The bar then slides out to the screen's
  *   edge over a few frames.
- * Actors present as the field begins (under its fade) are left as they are. FF9_WIDE_LOG=1 (host) logs the events,
- * and actors vanishing in a margin (an exit the wide view sees). */
+ * Actors present as the field begins (under its fade) are left as they are.
+ * Exits: while the player has no control (a scene), an actor outside the PS1's columns walking to a point in a margin
+ * (evt_moveObjectTo, config/patches.txt: where the PS1 had it walk off its screen, the wide view would see it stop, and
+ * mostly vanish) has that side's bar the same way, until it is gone or back in the PS1's columns. Memoria moves such
+ * walks' targets further out, scene by scene: that changes a scene's timing and could leave an actor walking into the
+ * walkmesh's edge, a script waiting on it for ever.
+ * FF9_WIDE_LOG=1 (host) logs the events, and actors vanishing in a margin. */
 long VSync(long);
 void port_log(const char *fmt, ...);
 char *getenv(const char *);
 int atoi(const char *);
+int abs(int);
 #define TRACK 32
 #define LOAD_FRAMES 8 /* (the field's first frames: its setup, under the fade) */
 #define HOLD_HIDDEN 1
 #define HOLD_WALKING 2
-static struct { const EvtObject *a; int sx, sy, x, z, vis, seen, hold, side, hx, hz; } track[TRACK];
+static struct { const EvtObject *a; int sx, sy, x, z, vis, seen, hold, side, hx, hz, hsx, mx, mz, mframe, seen_exit; } track[TRACK];
 static u32 track_loaded;
-static int track_frames, bar_w[2]; /* (frames since the field began; each side's bar width, 0-40) */
+static int track_frames, bar_w[2], latch[2]; /* (frames since the field began; each side's bar width, 0-40; a scene's
+                                              * bar held until the scene ends) */
 
 /* the actor's feet on screen (fld_drawModels's projection; 0 behind the camera) */
 static int project(const EvtObject *a, int *sx, int *sy) {
@@ -231,24 +238,58 @@ static void reveal_event(const char *ev, const EvtObject *a, int sx, int sy) {
     port_log("wide-reveal field %d story %d uid %d: %s at %d,%d (frame %d)\n", g_gameState->gameData->fieldId,
              g_evtGlobalVars.h[0], a->uid, ev, sx, sy, track_frames);
 }
-static void hold(int k, int side, const EvtObject *a) {
-    track[k].hold = HOLD_HIDDEN, track[k].side = side, track[k].hx = a->pos.vx, track[k].hz = a->pos.vz;
+static void hold(int k, int side, const EvtObject *a, int sx) {
+    track[k].hold = HOLD_HIDDEN, track[k].side = side, track[k].hx = a->pos.vx, track[k].hz = a->pos.vz, track[k].hsx = sx;
 }
 static void bars_draw(void);
+/* Scenes seen 4:3 as a whole, both bars up: Memoria's list (Assembly-CSharp/Global/Field/Map/NarrowMapList.cs,
+ * RestrictedWidthScenesList; its entries for screens wider than 432-478 only are left out): field, the map index
+ * (global var h[1], Memoria's MAP_INDEX_SVR) and the story counter (h[0]), ANY where it isn't tested */
+#define ANY (-5)
+static const s16 narrow_scenes[][3] = {
+    {150, 325, ANY},    /* Zidane infiltrates Alexandria Castle: the "Alex" text */
+    {254, 26, ANY},     /* Evil Forest, its movie */
+    {352, 3, ANY},      /* arrival at Dali: Vivi seen before he sleeps */
+    {615, 58, 3140},    /* Lindblum tower scene, part 2 */
+    {1554, ANY, 6300}, {1554, ANY, 6305}, /* roots, a movie */
+    {1602, 16, ANY},    /* Madain Sari at night, Vivi, Zidane and Eiko eavesdropping */
+    {1652, ANY, 6700}, {1652, ANY, 6710}, /* Iifa's entrance */
+    {1807, ANY, 8500}, {1807, ANY, 8600}, /* Cid and the others arrive at Alexandria's attack */
+    {2007, ANY, 8340}, {2007, ANY, 8400}, /* Alexandria Castle changing, a movie */
+    {2404, 25, ANY},    /* Baku seen waiting on the docks too soon */
+    {2705, -1, ANY}, {2706, -1, ANY}, {2707, -1, ANY}, {2708, -1, ANY}, /* Pandemonium, "you're not alone" */
+    {2711, 0, ANY},     /* Pandemonium, people waiting in line after Kuja is defeated */
+    {2905, ANY, 11620}, /* Memoria's pink castle, a movie */
+};
+static int narrow_scene(void) {
+    const int field = g_gameState->gameData->fieldId, idx = (s16)g_evtGlobalVars.h[1], ctr = g_evtGlobalVars.h[0];
+    for (unsigned i = 0; i < sizeof narrow_scenes / sizeof narrow_scenes[0]; i++)
+        if (narrow_scenes[i][0] == field && (narrow_scenes[i][1] == ANY || narrow_scenes[i][1] == idx) &&
+            (narrow_scenes[i][2] == ANY || narrow_scenes[i][2] == ctr))
+            return 1;
+    return 0;
+}
+/* evt_moveObjectTo's start (config/patches.txt): the actor's walk target this frame */
+void port_field_wide_move(const EvtObject *a, int x, int z) {
+    if (!port_fldwide_x || !a) return;
+    for (int k = 0; k < TRACK; k++)
+        if (track[k].a == a) { track[k].mx = x, track[k].mz = z, track[k].mframe = track_frames; return; }
+}
 void port_field_wide_actors(void) {
     if (!port_fldwide_x || !g_fieldBgData) {
-        bar_w[0] = bar_w[1] = 0;
+        bar_w[0] = bar_w[1] = latch[0] = latch[1] = 0;
         for (int i = 0; i < TRACK; i++) track[i].hold = 0;
         return;
     }
     if (track_loaded != loaded) {
-        track_loaded = loaded, track_frames = 0, bar_w[0] = bar_w[1] = 0;
-        for (int i = 0; i < TRACK; i++) track[i].a = NULL, track[i].vis = track[i].hold = 0;
+        track_loaded = loaded, track_frames = 0, bar_w[0] = bar_w[1] = latch[0] = latch[1] = 0;
+        for (int i = 0; i < TRACK; i++) track[i].a = NULL, track[i].vis = track[i].hold = 0, track[i].mframe = -100;
     }
     static int hold_all = -1; /* (FF9_WIDE_HOLD_ALL=1, a test: the field's first actors held too) */
     if (hold_all < 0) { const char *e = getenv("FF9_WIDE_HOLD_ALL"); hold_all = e && *e == '1'; }
     const int begun = (++track_frames > LOAD_FRAMES || hold_all) && !(g_gameState->gameData->flags & GD_HIDE_MODELS);
-    int walking[2] = {0, 0};
+    int walking[2] = {0, 0}, needs[2] = {0, 0};
+    const int scene = g_evtState && !g_evtState->controlEnabled;
     for (int i = 0; i < TRACK; i++) track[i].seen = 0;
     for (EvtListNode *n = evt_getObjectList(); n; n = n->next) {
         const EvtObject *a = n->obj;
@@ -259,7 +300,7 @@ void port_field_wide_actors(void) {
             if (!track[k].a && free_k < 0) free_k = k;
         if (k == TRACK) {
             if (free_k < 0) continue;
-            k = free_k, track[k].a = a, track[k].vis = track[k].hold = 0;
+            k = free_k, track[k].a = a, track[k].vis = track[k].hold = track[k].seen_exit = 0, track[k].mframe = -100;
         }
         track[k].seen = 1;
         const int on = vis && project(a, &sx, &sy);
@@ -267,17 +308,37 @@ void port_field_wide_actors(void) {
         const int64_t dx = a->pos.vx - track[k].x, dz = a->pos.vz - track[k].z;
         if (on && !track[k].vis && side) {
             reveal_event("appears", a, sx, sy);
-            if (begun) hold(k, side, a);
+            if (begun) hold(k, side, a, sx);
         } else if (on && track[k].vis && side && dx * dx + dz * dz > 256 * 256) {
             reveal_event("jumps", a, sx, sy);
-            if (begun) hold(k, side, a);
+            if (begun) hold(k, side, a, sx);
         } else if (!on && track[k].vis && margin_side(track[k].sx, track[k].sy) && !track[k].hold)
             reveal_event("vanishes", a, track[k].sx, track[k].sy);
+        /* (an exit: walking, in a scene, past the PS1's columns to a point in the margin) */
+        if (on && side && !track[k].hold && track_frames - track[k].mframe <= 2 && g_evtState && !g_evtState->controlEnabled) {
+            EvtObject d = *a;
+            int dsx, dsy;
+            d.pos.vx = track[k].mx, d.pos.vz = track[k].mz;
+            if (project(&d, &dsx, &dsy) && margin_side(dsx, dsy) == side) {
+                walking[side > 0] = needs[side > 0] = 1;
+                if (track[k].mframe == track_frames && !track[k].seen_exit) reveal_event("walks out", a, sx, sy), track[k].seen_exit = 1;
+            }
+        }
+        /* (the field's setup done in a scene: who stands in a margin is placed for it, to walk in: Memoria's "seen too
+         * soon", fields 1816, 2105; outside a scene they are the field's people, as field 103's jump-rope girls) */
+        if (on && side && !track[k].hold && track_frames == LOAD_FRAMES + 1 && g_evtState && !g_evtState->controlEnabled) {
+            reveal_event("placed for the scene", a, sx, sy);
+            hold(k, side, a, sx);
+        }
         if (track[k].hold) {
             const int64_t hx = a->pos.vx - track[k].hx, hz = a->pos.vz - track[k].hz;
             if (!on || in_ps1_columns(sx)) track[k].hold = 0; /* (gone, or where the PS1 shows it: as the PS1's) */
-            else if (track[k].hold == HOLD_HIDDEN && hx * hx + hz * hz > 8 * 8) track[k].hold = HOLD_WALKING;
+            else if (track[k].hold == HOLD_HIDDEN && g_evtState && g_evtState->controlEnabled) track[k].hold = 0;
+            /* (moving, or the camera moving: on its way into the PS1's columns, shown behind the bar) */
+            else if (track[k].hold == HOLD_HIDDEN && (hx * hx + hz * hz > 8 * 8 || abs(sx - track[k].hsx) > 2))
+                track[k].hold = HOLD_WALKING;
             if (track[k].hold == HOLD_WALKING) walking[track[k].side > 0] = 1;
+            if (track[k].hold) needs[track[k].side > 0] = 1;
         }
         track[k].vis = on, track[k].sx = sx, track[k].sy = sy, track[k].x = a->pos.vx, track[k].z = a->pos.vz;
     }
@@ -286,7 +347,13 @@ void port_field_wide_actors(void) {
     static int test_bar = -1; /* (FF9_WIDE_TEST_BAR=N, a test: the left bar held from the field's frame N for 30) */
     if (test_bar < 0) { const char *e = getenv("FF9_WIDE_TEST_BAR"); test_bar = e ? atoi(e) : 0; }
     if (test_bar && track_frames >= test_bar && track_frames < test_bar + 30) walking[0] = 1;
-    for (int s = 0; s < 2; s++) bar_w[s] = walking[s] ? WIDE_X : bar_w[s] > 8 ? bar_w[s] - 8 : 0;
+    /* (in a scene, a side that needed its bar keeps it until the scene ends: no bar coming and going in it) */
+    const int forced = narrow_scene();
+    /* (both sides: a scene seen 4:3 as on the PS1, as Memoria shows its listed scenes, not one bar off centre) */
+    for (int s = 0; s < 2; s++) {
+        latch[s] = scene && (latch[0] || latch[1] || needs[0] || needs[1]);
+        bar_w[s] = walking[s] || latch[s] || forced ? WIDE_X : bar_w[s] > 8 ? bar_w[s] - 8 : 0;
+    }
     bars_draw();
 }
 /* each side's bar: at the front of the scene's OT with the masks, from the screen's edge */
@@ -308,8 +375,8 @@ static void bars_draw(void) {
  * the wide view sees them, nor the models attached to theirs */
 int port_field_wide_filter(void **list, int count) {
     if (!port_fldwide_x) return count;
-    int held = 0;
-    for (int i = 0; i < TRACK; i++) held |= track[i].hold == HOLD_HIDDEN;
+    int held = 0; /* (an actor behind its side's bar is drawn: the bar covers it) */
+    for (int i = 0; i < TRACK; i++) held |= track[i].hold == HOLD_HIDDEN && bar_w[track[i].side > 0] < WIDE_X;
     if (!held) return count;
     FieldObjSlot **l = (FieldObjSlot **)list;
     int n = 0;
@@ -318,7 +385,7 @@ int port_field_wide_filter(void **list, int count) {
         int drop = 0;
         if (slot) {
             for (int k = 0; k < TRACK; k++)
-                if (track[k].hold == HOLD_HIDDEN && track[k].a == slot->actor) drop = 1;
+                if (track[k].hold == HOLD_HIDDEN && bar_w[track[k].side > 0] < WIDE_X && track[k].a == slot->actor) drop = 1;
             for (int j = 0; j < n && !drop && slot->model->parent; j++) /* (kept ones: a dropped parent isn't) */
                 if (l[j] && l[j]->model == slot->model->parent) goto keep;
             if (!drop && slot->model->parent) drop = 1; /* (its parent dropped) */
