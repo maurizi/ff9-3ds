@@ -712,7 +712,8 @@ static u32 tex_epoch = 1;
 
 static void readback_cells(int cx0, int cy0, int cx1, int cy1);
 static void blit_cells(int cx0, int cy0, int cx1, int cy1);
-static void wide_reads(int x0, int y0, int x1, int y1);
+static void wide_reads_c(int x0, int y0, int x1, int y1, int cause);
+#define wide_reads(x0, y0, x1, y1, c) wide_reads_c(x0, y0, x1, y1, c)
 
 static inline int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
@@ -1939,7 +1940,7 @@ static void readback_cells(int cx0, int cy0, int cx1, int cy1) {
 #endif
     cells_ver++;
     extern volatile const char *ctr_where;
-    wide_reads(cx0 * CELL, cy0 * CELL, cx1 * CELL, cy1 * CELL); /* (a frame drawn into its plane: copied back first) */
+    wide_reads(cx0 * CELL, cy0 * CELL, cx1 * CELL, cy1 * CELL, 0); /* (a frame drawn into its plane: copied back first) */
     ctr_where = "readback";
     gpu_sync();
     ctr_rb_n[rb_cause]++;
@@ -1987,7 +1988,10 @@ void psx_vram_filled(int x, int y, int w, int h, unsigned int rgb15) {
 }
 
 /* ---- the wide planes' writes outside the decoder (psx_wide.h): batches into them, in order with the draws ---- */
-unsigned ctr_wide_syncs; /* (wide_sync's copies, for the stats) */
+/* (wide_sync's copies by what read the frame: 0 a readback, 1 a page copied, 2 a drawn page sampled, 3 a VRAM copy,
+ * 4 the display, 5 a load into a plane, 6 wide going off; for the beat's log) */
+unsigned ctr_wide_syncs[7];
+static int wide_cause;
 static void wide_fill(int k, int x, int y, int w, int h, unsigned short c) {
     if (!wide_rt[0]) return;
     unsigned r = (c & 31) << 3, g = ((c >> 5) & 31) << 3, b = ((c >> 10) & 31) << 3;
@@ -2041,7 +2045,7 @@ static void wide_load(int k, int x, int y, int sx, int sy, int w, int h) {
         for (int cy = cy0; cy < cy1; cy++)
             for (int cx = cx0; cx < cx1; cx++)
                 if (!cell[cy][cx].mirror_ok) { blit_cells(cx0, cy0, cx1, cy1); cy = cy1; break; }
-    wide_reads(sx, sy, sx + w, sy + h);
+    wide_reads(sx, sy, sx + w, sy + h, 5);
     wide_source_drawn(0);
     C3D_Tex *const src[2] = {&mirror_tex[0], &mirror_tex[1]};
     wide_blit(k, src, sx, sy, x, y, w, h);
@@ -2067,12 +2071,13 @@ static void wide_sync(int k) {
     }
     cur_target = saved;
     cur_mask = saved_mask;
-    ctr_wide_syncs++;
+    ctr_wide_syncs[wide_cause]++;
 }
 /* [x0,x1)x[y0,y1) of the mirror about to be read (a readback, a copy, a page sampled, the display): the frames there
  * brought up to date */
-static void wide_reads(int x0, int y0, int x1, int y1) {
+static void wide_reads_c(int x0, int y0, int x1, int y1, int cause) {
     if (!wide_live) return;
+    wide_cause = cause;
     for (int k = 0; k < WIDE_PLANES; k++) {
         int x, y, w, h;
         if (wide_stale[k] && psx_wide_frame(k, &x, &y, &w, &h) && x0 < x + w && x1 > x && y0 < y + h && y1 > y)
@@ -2091,6 +2096,7 @@ static void wide_state(int on) {
     }
     run_flush();
     wide_depth_ok = 0;
+    wide_cause = 6;
     for (int k = 0; k < WIDE_PLANES; k++) wide_sync(k);
     submit();
     depth_next = depth_submitted = 1;
@@ -2901,7 +2907,7 @@ static void submit(void);
 static __attribute__((noinline)) C3D_Tex *mirror_page(int tx, int ty, int alpha) {
     trace("mirror_page", tx, ty);
     if (!page_rt) return NULL; /* (made at init: ctr_init) */
-    wide_reads(tx, ty, tx + 256, ty + 256);
+    wide_reads(tx, ty, tx + 256, ty + 256, 1);
     if (page_x == tx && page_y == ty && page_alpha == alpha && page_serial == frame_serial && page_pending == nsubmits)
         return &page_tex;
     /* (in stereo the right eye's pass comes after the whole left one: with a second page copied in the same submit, its
@@ -3066,7 +3072,7 @@ __attribute__((noinline, cold)) static C3D_Tex *texture_for_drawn(const Gp0Mode 
         int x0 = m->tx + u0, y0 = m->ty + v0, x1 = m->tx + u1 + 1, y1 = m->ty + v1 + 1;
         int apart = x1 <= gp0_state.area_x0 || x0 > gp0_state.area_x1 || y1 <= gp0_state.area_y0 || y0 > gp0_state.area_y1;
         if (apart && x1 <= VW && y1 <= VH && gpu_owned(x0, y0, x1, y1)) {
-            wide_reads(x0, y0, x1, y1);
+            wide_reads(x0, y0, x1, y1, 2);
             int cx0, cy0, cx1, cy1; /* (the mirror current there: cells the CPU wrote since) */
             if (cell_range(x0, y0, x1, y1, &cx0, &cy0, &cx1, &cy1))
                 for (int cy = cy0; cy < cy1; cy++)
@@ -5030,7 +5036,7 @@ static int r_copy(int sx, int sy, int dx, int dy, int w, int h) {
     top_ui_side |= ui_mode == 2;
     if (!(sx + w <= dx || dx + w <= sx || sy + h <= dy || dy + h <= sy)) return 0;
     if (!gpu_owned(sx, sy, sx + w, sy + h)) return 0;
-    wide_reads(sx, sy, sx + w, sy + h);
+    wide_reads(sx, sy, sx + w, sy + h, 3);
     int cx0, cy0, cx1, cy1; /* (the source current in the mirror: cells the CPU wrote since) */
     if (cell_range(sx, sy, sx + w, sy + h, &cx0, &cy0, &cx1, &cy1))
         for (int cy = cy0; cy < cy1; cy++)
@@ -6521,7 +6527,7 @@ void ctr_present(long frame) {
         /* (the scene drawn wide: its plane, 400x240, is what the top shows and what a menu keeps. Else the mirror's
          * frame, made from its plane first if it was drawn into one) */
         int woy = 0, wk = psx_wide_shown(d.x, d.y, &woy);
-        if (wk < 0) wide_reads(d.x, d.y, d.x + w, d.y + h);
+        if (wk < 0) wide_reads(d.x, d.y, d.x + w, d.y + h, 4);
         submit();
         frame_begin();
         /* in stereo, both edges are masked by the largest parallax, in both eyes: what a layer's shift uncovers at

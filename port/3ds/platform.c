@@ -303,6 +303,12 @@ void plat_wait_frame(void) {
                        ctr_tex_why[4] - w0[4], ctr_tex_why[5] - w0[5], ctr_tex_why[6] - w0[6], ctr_batches - b0);
               for (int i = 0; i < 7; i++) w0[i] = ctr_tex_why[i];
               b0 = ctr_batches; }
+            { extern unsigned ctr_wide_syncs[7]; static unsigned y0[7]; unsigned n = 0;
+              for (int i = 0; i < 7; i++) n += ctr_wide_syncs[i] - y0[i];
+              if (n) port_log("wide: the frame copied back for %u reads: readback %u, page %u, drawn page %u, copy %u, display %u, load %u, off %u\n", n,
+                              ctr_wide_syncs[0] - y0[0], ctr_wide_syncs[1] - y0[1], ctr_wide_syncs[2] - y0[2], ctr_wide_syncs[3] - y0[3],
+                              ctr_wide_syncs[4] - y0[4], ctr_wide_syncs[5] - y0[5], ctr_wide_syncs[6] - y0[6]);
+              for (int i = 0; i < 7; i++) y0[i] = ctr_wide_syncs[i]; }
             { extern unsigned ctr_sync_line[8], ctr_sync_n[8]; char b[160]; int o = 0; /* (the GPU waited for mid-frame: render.c's lines) */
               for (int i = 0; i < 8; i++) {
                   if (ctr_sync_n[i]) o += snprintf(b + o, sizeof b - o, " %u:%u", ctr_sync_line[i], ctr_sync_n[i]);
