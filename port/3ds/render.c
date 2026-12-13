@@ -4704,7 +4704,8 @@ int gxh_bg_unit(const unsigned int *head, int count, const unsigned char *sprite
 }
 static int in_window_packets(const void *p);
 /* (the plain case: the scene's mirror in 2D, no outlines, no menu) */
-static inline int bg_plain(void) { return !ui_mode && !stereo_on && !ctr_outline && menu_state != 2 && !psx_wide_on; }
+/* (drawn wide, a frame's tiles go into its plane as the decoder's would: scene_target, scene_draws, runs_ok) */
+static inline int bg_plain(void) { return !ui_mode && !stereo_on && !ctr_outline && menu_state != 2; }
 /* one tile (t: its page word, then the sprite's three) inside the scissor sc, as r_rect and emit would draw it; 0: not
  * this way (its texels wrap past its page's edge) */
 PORT_HOT_PRIM static int bg_tile(const unsigned t[4], const u16 sc[4]) {
@@ -4728,8 +4729,8 @@ PORT_HOT_PRIM static int bg_tile(const unsigned t[4], const u16 sc[4]) {
     const float qu0 = icon >= 0 ? 0 : ou + v.u, qv0 = icon >= 0 ? 0 : ov + v.v;
     const float qu1 = icon >= 0 ? 16 : ou + v.u + 16, qv1 = icon >= 0 ? 16 : ov + v.v + 16;
     const u32 rgba = icon >= 0 ? vcolor(&m, &v) : vcolor_scene(&m, &v); /* (an icon's texels are 8 bits) */
-    gpu_draws(bx0, by0, bx1, by1);
-    cur_target = 0;
+    scene_draws(bx0, by0, bx1, by1);
+    cur_target = scene_target();
     cur_mask = (gp0_state.set_mask ? MASK_SET : 0) | (gp0_state.check_mask ? MASK_CHECK : 0) |
                ((gp0_state.texpage >> 9 & 1) ? MASK_DITHER : 0);
     ctr_render_stats[1]++;
@@ -4741,8 +4742,9 @@ PORT_HOT_PRIM static int bg_tile(const unsigned t[4], const u16 sc[4]) {
         if (tflags & 1) passes[np] = K_TEX_P1, pabr[np++] = NO_BLEND;
         if (tflags & 2) passes[np] = K_TEX_P2, pabr[np++] = abr;
     }
+    const int runs = runs_ok();
     for (int p = 0; p < np; p++) {
-        if (!RUNS) { /* (run_add's other case) */
+        if (!runs) { /* (run_add's other case) */
             Vtx q[6];
             quad(q, qx0, qy0, qx1, qy1, qu0, qv0, qu1, qv1, rgba);
             run_add(passes[p], pabr[p], sc, tex, q, 6);
@@ -4790,7 +4792,7 @@ typedef struct {
     unsigned used;             /* frames_drawn when last drawn from or kept (the oldest is replaced) */
     unsigned fails, hold;      /* times kept anew since it was last drawn from its copy; not kept again before frame `hold`
                                 * (a layer that scrolls or whose tiles are animated: keeping it costs, for nothing) */
-    int ofs_x, ofs_y, set_mask, check_mask;
+    int ofs_x, ofs_y, set_mask, check_mask, wp; /* (wp: the wide pass it was drawn in, psx_wide_pass) */
     u16 sc[4];
     BgSlot *slots;             /* its slots: each one's page and place as they were (ver), its mode, its blocks */
     u32 *hashes;               /* ... and what each of those blocks was converted from (texels', CLUT's), slot by slot */
@@ -4827,7 +4829,7 @@ HOT_DRAW static int bg_memo_textures(const BgMemo *m) {
 }
 HOT_DRAW static int bg_memo_same(const BgMemo *m, const u32 *head, int count, const u16 sc[4]) {
     if (!m->valid || m->count != count || window_ranges_touch(m->lo, m->hi) || !bg_memo_textures(m) || m->ofs_x != gp0_state.ofs_x ||
-        m->ofs_y != gp0_state.ofs_y || m->set_mask != gp0_state.set_mask || m->check_mask != gp0_state.check_mask ||
+        m->ofs_y != gp0_state.ofs_y || m->wp != psx_wide_pass || m->set_mask != gp0_state.set_mask || m->check_mask != gp0_state.check_mask ||
         !sc_same(m->sc, sc))
         return 0;
     const u32 *p = head, *w = m->words;
@@ -4843,7 +4845,8 @@ HOT_DRAW static int bg_memo_draw(BgMemo *m, const u32 *head) {
         if (run_room() < m->prims + 16 || !bg_memo_textures(m)) return 0;
     }
     gp0_note_sprites(head[1], (unsigned)m->count);
-    /* (its cells, as gpu_draws notes each tile's: row by row, each stretch of them) */
+    /* (its cells, as gpu_draws notes each tile's: row by row, each stretch of them; in the frame's coordinates) */
+    if (m->wp) wide_stale[m->wp - 1] = 1;
     for (int cy = 0; cy < CH; cy++)
         for (u32 r = m->rows[cy]; r;) {
             const int cx0 = __builtin_ctz(r);
@@ -4886,7 +4889,7 @@ HOT_DRAW static int bg_run_do(unsigned int *head, int count) {
     u16 sc[4];
     if (ctr_ko == 1) return 1;
     if (!bg_plain() || count <= 0 || !area_scissor(sc)) return 0;
-    if (!ctr_sw_bgmemo || !RUNS || count < 8) return bg_run_tiles(head, count, sc);
+    if (!ctr_sw_bgmemo || !runs_ok() || count < 8) return bg_run_tiles(head, count, sc);
     BgMemo *m = NULL, *old = &bg_memo[0];
     for (int i = 0; i < BG_MEMOS; i++) {
         if (bg_memo[i].head == (const u32 *)head) { m = &bg_memo[i]; break; }
@@ -4937,7 +4940,11 @@ HOT_DRAW static int bg_run_do(unsigned int *head, int count) {
             const u32 xy = p[4];
             const int x = (int)(xy & 0x7FF) - (int)((xy & 0x400) << 1) + gp0_state.ofs_x;
             const int y = (int)((xy >> 16) & 0x7FF) - (int)((xy >> 15) & 0x800) + gp0_state.ofs_y;
-            const int bx0 = imax(x, sc[0]), by0 = imax(y, sc[1]), bx1 = imin(x + 16, sc[2]), by1 = imin(y + 16, sc[3]);
+            int bx0 = imax(x, sc[0]), by0 = imax(y, sc[1]), bx1 = imin(x + 16, sc[2]), by1 = imin(y + 16, sc[3]);
+            if (psx_wide_pass) { /* (the frame's part of it, as scene_draws notes) */
+                bx0 = imax(bx0 - psx_wide_dx, psx_wide_area[0]), bx1 = imin(bx1 - psx_wide_dx, psx_wide_area[2] + 1);
+                by0 = imax(by0 - psx_wide_dy, psx_wide_area[1]), by1 = imin(by1 - psx_wide_dy, psx_wide_area[3] + 1);
+            }
             int cx0, cy0, cx1, cy1;
             if (bx0 < bx1 && by0 < by1 && cell_range(bx0, by0, bx1, by1, &cx0, &cy0, &cx1, &cy1)) {
                 for (int cy = cy0; cy < cy1; cy++) m->rows[cy] |= (cx1 >= 32 ? ~0u : (1u << cx1) - 1) & ~((1u << cx0) - 1);
@@ -4957,6 +4964,7 @@ HOT_DRAW static int bg_run_do(unsigned int *head, int count) {
     }
     for (unsigned i = nb0; i < nbatches; i++) m->b[m->nb] = batches[i], m->b[m->nb++].first -= v0;
     m->count = count, m->prims = depth_next - d0, m->d0 = d0;
+    m->wp = psx_wide_pass;
     m->ofs_x = gp0_state.ofs_x, m->ofs_y = gp0_state.ofs_y, m->set_mask = gp0_state.set_mask, m->check_mask = gp0_state.check_mask;
     memcpy(m->sc, sc, sizeof m->sc);
     m->texpage_after = gp0_state.texpage;

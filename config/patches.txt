@@ -231,3 +231,6 @@ src/ovl_0b/btl_cmd.c | btl_applyCalcResult(&calc); | btl_applyCalcResult(&calc);
 src/ovl_0b/btlui.c | btlui_pollEscape(); | { extern int port_ctb_on; if (!port_ctb_on) btlui_pollEscape(); } | 1
 src/ovl_0b/btlui.c | btl_updateAtb(); | { extern int port_ctb_on; void port_ctb_update(void), port_ctb_calib(void); if (port_ctb_on) port_ctb_update(); else { port_ctb_calib(); btl_updateAtb(); } } | 1
 src/ovl_34/ovl_34.c | menuConfig_setOption(dir); | { int port_config_row_locked(void); if (!port_config_row_locked()) menuConfig_setOption(dir); } | 1
+# Widescreen fields (port/game/field_wide.c): the plain layers' tile cull widened to the 400x240 view while wide.
+src/ovl_0a/tu_800B61A4.c | if (tx < -15 || tx >= SCREEN_W) { | if (tx < -15 - port_fldwide_x || tx >= SCREEN_W + port_fldwide_x) { | 1
+src/ovl_0a/tu_800B61A4.c | if (ty < -15 || ty >= SCREEN_H) { | if (ty < -15 - port_fldwide_y || ty >= SCREEN_H + port_fldwide_y) { | 1

@@ -18,6 +18,12 @@ extern unsigned char psx_scratchpad[0x400];
 extern unsigned short psx_spu_regs[0x200];
 void psx_load_low_ram(void);
 
+/* Packets of the port's own linked into the game's ordering tables need memory the walk's 24-bit links reach: PS1
+ * RAM that only the BIOS used (0x2000-0xFFFF; mem.c: the DS keeps SPU RAM there, where this isn't used). 256 bytes:
+ * field_wide.c's margin masks. */
+#define PSX_PORT_PACKETS (psx_ram + 0xFF00)
+#define PSX_PORT_PACKETS_SIZE 0x100
+
 /* KSEG0/KUSEG address (0x80xxxxxx / 0x00xxxxxx) -> pointer into psx_ram, as an integer like the literal was. */
 #define PSX_ADDR(a) ((unsigned int)psx_ram + ((unsigned int)(a) & (PSX_RAM_SIZE - 1)))
 

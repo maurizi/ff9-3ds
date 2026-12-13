@@ -203,8 +203,11 @@ int port_world_marker(unsigned int *m); /* (world_faces.c: the world map's groun
 void port_ot_marker(unsigned int *marker) { (void)port_world_marker(marker); }
 #endif
 
+void port_field_wide_sync(void), port_field_wide_mask(void); /* (field_wide.c) */
 PORT_OVERLAY_CODE(0a) s32 o0a_fldbg_draw(void) {
+    port_field_wide_sync();
     s32 r = o0a_fldbg_draw_game();
+    port_field_wide_mask();
 #if (defined(PORT_GX_HYBRID) && defined(PORT_FIELD_GX)) || defined(PORT_BG_RUNS)
     psx_ot_marker_lo = (const unsigned char *)&bg_mk;
     psx_ot_marker_hi = (const unsigned char *)(&bg_mk + 1);

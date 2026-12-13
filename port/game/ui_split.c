@@ -309,13 +309,15 @@ int port_fade_busy(void) {
 }
 
 /* whether the top screen's scene is drawn wide (psx_wide.h, docs/widescreen.md): TOP SCREEN set to WIDE, in a battle
- * or on the world map (fields to follow) */
+ * on the world map or in a field (field_wide.c) */
 int port_wide_wanted(void) {
     int port_setting_get(int k);
     void port_world_wide(int on);
     const int mode = g_gameState ? g_gameState->mode : 0, on = port_setting_get(1) == 2;
     if (mode == GS_MODE_WORLD) port_world_wide(on); /* (its blocks picked for the wider view: world_faces.c) */
-    return on && (mode == GS_MODE_BATTLE || mode == GS_MODE_WORLD);
+    int port_movie_recent(void);
+    if (mode == GS_MODE_FIELD && port_movie_recent()) return 0; /* (a field over a movie: the movie's 320 columns) */
+    return on && (mode == GS_MODE_BATTLE || mode == GS_MODE_WORLD || mode == GS_MODE_FIELD);
 }
 
 /* the game's mode (g_gameState->mode: 1 field, 2 battle, 3 world map, ...) */

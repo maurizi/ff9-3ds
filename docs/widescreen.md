@@ -55,6 +55,21 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   it gives what the PS1 set (wide.c psx_wide_raw), and a walk paused and resumed, and the port's own drawing between
   (field_hud.c, rewards_top.c, the top screen's list), keep the wide state with gp0_state (gp0_save / gp0_restore).
   The same encounter on the Old 3DS: 2005 ms a beat wide, every scene polygon in the plane on the quick path.
+- 2026-12-13: fields are wide (port/game/field_wide.c). The camera's scroll limits (centre values for a half-width of
+  160) are pulled in by 40 and 8 while wide, a camera with less range than that held at its middle, so the view at a
+  limit shows what the PS1's did there; the game's own values are put back when wide goes off, and a value the game
+  sets meanwhile (fldbg_setScrollLimits, a load, fldbg_enableScrollLimits putting back what it saved) is taken as its
+  own. The plain layers' tile cull is widened (config/patches.txt, port_fldwide_x/y). The margins outside the visible
+  plain layers' extent, or outside what the PS1 could show at any scroll within the game's limits, are masked black
+  (four TILEs at the front of the scene's OT, under the fade's; never inside the PS1's 320x224), from PS1 RAM only the
+  BIOS used (PSX_PORT_PACKETS: the walk's 24-bit links reach it). Loop layers are culled to their viewports (by
+  default the camera's whole image), so they need nothing. A field over a movie stays 320 wide (port_movie_recent).
+  The 3DS's background runs and their copies (render.c bg_tile, bg_memo) draw into the plane as the decoder does
+  (scene_target, scene_draws, runs_ok; a copy keyed on the wide pass, its cells in the frame's coordinates).
+  Old 3DS (agent, `--quiet`), ms a beat sharp / wide: field 103 2005 / 2005, Lindblum 552 2005 / 2005, Lindblum 610
+  2005 / 2010-2050: its crowd's models past the 320 columns are drawn now (the renderer left them before their texture
+  lookup), each textured quad 12.3 us on average sharp against 17.2 wide at the same count. Not yet: scripted reveals
+  (actors placed or walking in the margins: Memoria's list), script-set screen viewports (field 2220's BGVPORT).
 
 ## Design
 
@@ -105,7 +120,7 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
    **Movies**: 4:3 centred (they are 320 wide).
 
 ### Option
-TOP SCREEN gets a third value, WIDE (FIT, SHARP, WIDE), default WIDE once fields are done.
+TOP SCREEN gets a third value, WIDE (FIT, SHARP, WIDE), default WIDE once fields and their scripted reveals are done.
 
 ## Scale (decided 2026-12-12)
 1:1 everywhere: 400x240 of PS1 pixels, nothing scaled or filtered. Battles and the world map show about 25% more
