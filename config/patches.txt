@@ -234,7 +234,11 @@ src/ovl_34/ovl_34.c | menuConfig_setOption(dir); | { int port_config_row_locked(
 # Widescreen fields (port/game/field_wide.c): the plain layers' tile cull widened to the 400x240 view while wide.
 src/ovl_0a/tu_800B61A4.c | if (tx < -15 || tx >= SCREEN_W) { | if (tx < -15 - port_fldwide_x || tx >= SCREEN_W + port_fldwide_x) { | 1
 src/ovl_0a/tu_800B61A4.c | if (ty < -15 || ty >= SCREEN_H) { | if (ty < -15 - port_fldwide_y || ty >= SCREEN_H + port_fldwide_y) { | 1
-# Widescreen fields: actors held where only the wide view sees them are left out of the drawn list (field_wide.c).
-src/ovl_0a/fld_movie.c | count = fld_collectVisibleModels((FieldObjSlot **)list); | count = port_field_wide_filter((void **)list, fld_collectVisibleModels((FieldObjSlot **)list)); | 1
-# Widescreen fields: each actor's walk target, for exits into a margin (field_wide.c).
-src/main/event.c |     actor = PSX_NULLABLE(g_evtActor); |     actor = PSX_NULLABLE(g_evtActor); port_field_wide_move(g_evtActor, x, z); | 1
+# Widescreen fields: Memoria's scene fixes, applied while wide (port/game/field_wide.c): start positions, walk
+# targets, field 2220's camera bounds, field 103's NPCs left shown.
+src/main/event.c |         operand2 = g_evtMode == EVT_MODE_FIELD && po->modelId != EVT_MODEL_NONE; |         port_wide_pos(po, &operand0, &operand1); operand2 = g_evtMode == EVT_MODE_FIELD && po->modelId != EVT_MODEL_NONE; | 1
+src/main/event.c |         if (evt_moveObjectTo(operand0, 0, evt_getArg16_inline(), 0)) { |         operand1 = evt_getArg16_inline(); port_wide_walk(g_evtActor, &operand0, &operand1); if (evt_moveObjectTo(operand0, 0, operand1, 0)) { | 1
+src/main/event.c |         if (evt_moveObjectTo(operand0, operand1, operand2, EVT_MOVETO_3D)) { |         port_wide_walk3(g_evtActor, &operand0); if (evt_moveObjectTo(operand0, operand1, operand2, EVT_MOVETO_3D)) { | 1
+src/main/event.c |         fldbg_setScrollLimits(operand0, operand1, operand2, operand3, evt_getArg16_inline()); |         port_wide_bounds(&operand1); fldbg_setScrollLimits(operand0, operand1, operand2, operand3, evt_getArg16_inline()); | 1
+src/main/event.c |         g_evtActor->flags &= ~EVT_OBJ_SCRIPT_BITS; |         port_wide_flags_saved = g_evtActor->flags & EVT_OBJ_SCRIPT_BITS; g_evtActor->flags &= ~EVT_OBJ_SCRIPT_BITS; | 1
+src/main/event.c |         g_evtActor->flags |= evt_getArg8_inline() & EVT_OBJ_SCRIPT_BITS; |         g_evtActor->flags |= port_wide_cflag(g_evtActor, evt_getArg8_inline()) & EVT_OBJ_SCRIPT_BITS; | 1

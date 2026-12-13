@@ -60,8 +60,14 @@ void port_scenario_field_ready(int field);
 void port_field_entering(int field); /* (around fld_load: port/game/field_hud.c) */
 void port_field_ready(int field);
 extern int port_fldwide_x, port_fldwide_y; /* (field_wide.c: the field tile cull widened while wide) */
-int port_field_wide_filter(void **list, int count); /* (field_wide.c: fld_drawModels's list) */
-struct EvtObject; void port_field_wide_move(const struct EvtObject *a, int x, int z); /* (field_wide.c: evt_moveObjectTo) */
+/* (field_wide.c: Memoria's widescreen scene fixes, from event.c's ops) */
+struct EvtObject;
+void port_wide_pos(const struct EvtObject *o, int *x, int *z);
+void port_wide_walk(struct EvtObject *o, int *x, int *z);
+void port_wide_walk3(const struct EvtObject *o, int *x);
+void port_wide_bounds(int *min_x);
+extern int port_wide_flags_saved;
+int port_wide_cflag(const struct EvtObject *o, int flags);
 void port_control_taken(void); /* (event.c's EVT_OP_DISABLE_CONTROL: port/game/field_map.c) */
 int port_voice_hold_close(int window); /* (event.c's EVT_OP_MSG_CLOSE: port/game/voice_hook.c) */
 unsigned char *port_msg_text_layout(void *window, unsigned char *text); /* (msg.c's msg_drawText: port/game/button_layout.c) */
