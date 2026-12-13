@@ -297,12 +297,12 @@ void plat_wait_frame(void) {
             { extern volatile unsigned long long ctr_gpu_us; static unsigned long long g0;
               port_log("the GPU busy %u ms of the beat (each frame's end to its queue done)\n", (unsigned)((ctr_gpu_us - g0) / 1000));
               g0 = ctr_gpu_us; }
-            { extern unsigned ctr_tex_why[7], ctr_batches; static unsigned w0[7], b0;
+            { extern unsigned ctr_tex_why[7], ctr_batches, ctr_render_stats[8]; static unsigned w0[7], b0, p0;
               port_log("blocks converted by cause: %u new to the slot, %u texels and CLUT, %u texels, %u CLUT; by depth: %u 4-bit, %u 8-bit, %u 15-bit; "
-                       "%u batches drawn\n", ctr_tex_why[0] - w0[0], ctr_tex_why[1] - w0[1], ctr_tex_why[2] - w0[2], ctr_tex_why[3] - w0[3],
-                       ctr_tex_why[4] - w0[4], ctr_tex_why[5] - w0[5], ctr_tex_why[6] - w0[6], ctr_batches - b0);
+                       "%u batches drawn, %u primitives\n", ctr_tex_why[0] - w0[0], ctr_tex_why[1] - w0[1], ctr_tex_why[2] - w0[2], ctr_tex_why[3] - w0[3],
+                       ctr_tex_why[4] - w0[4], ctr_tex_why[5] - w0[5], ctr_tex_why[6] - w0[6], ctr_batches - b0, ctr_render_stats[1] - p0);
               for (int i = 0; i < 7; i++) w0[i] = ctr_tex_why[i];
-              b0 = ctr_batches; }
+              b0 = ctr_batches, p0 = ctr_render_stats[1]; }
             { extern unsigned ctr_wide_syncs[7]; static unsigned y0[7]; unsigned n = 0;
               for (int i = 0; i < 7; i++) n += ctr_wide_syncs[i] - y0[i];
               if (n) port_log("wide: the frame copied back for %u reads: readback %u, page %u, drawn page %u, copy %u, display %u, load %u, off %u\n", n,

@@ -68,7 +68,11 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   (scene_target, scene_draws, runs_ok; a copy keyed on the wide pass, its cells in the frame's coordinates).
   Old 3DS (agent, `--quiet`), ms a beat sharp / wide: field 103 2005 / 2005, Lindblum 552 2005 / 2005, Lindblum 610
   2005 / 2010-2050: its crowd's models past the 320 columns are drawn now (the renderer left them before their texture
-  lookup), each textured quad 12.3 us on average sharp against 17.2 wide at the same count. Not yet: scripted reveals
+  lookup), each textured quad 12.3 us on average sharp against 17.2 wide at the same count. Measured further (the agent,
+  packet timing and ctr_ko): 85200 primitives drawn a beat sharp, 120500 wide (the air cab's model in the left margin
+  among them), some 10 us each on the game's thread; a quad knocked out at once still costs 5.5 us (the walk and
+  dispatch: memory latency, the Old 3DS having no L2 cache), 1.4 of them tri_ctx and poly_plain. Prefetching the
+  next packet in the walk changed nothing. No wide-only overhead worth having found: it is the content. Not yet: scripted reveals
   (actors placed or walking in the margins: Memoria's list), script-set screen viewports (field 2220's BGVPORT).
 
 ## Design
