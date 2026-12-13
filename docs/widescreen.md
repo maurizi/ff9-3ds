@@ -41,8 +41,13 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
 - 2026-12-12: battles are wide (TOP SCREEN: WIDE). PC host (`--dump`, `FF9_SET=sharp=2`, passed into the container
   with `FF9DS_DOCKER_ARGS="-e FF9_SET=sharp=2"`) and the 3DS (Azahar: battle 336 at full speed). The world map:
   its block rectangles and the port's face cull widened (world_faces.c); seen in Azahar (on the host the displayed
-  buffer there is the navigation map). Not yet: the fixed-width battle effects, fields; the 3DS's fast paths (poly1, sprite16, chains, background runs)
-  are off while wide, to be put back for the wide pass.
+  buffer there is the navigation map). Not yet: the fixed-width battle effects, fields.
+- 2026-12-13: the 3DS draws a frame once, straight into its plane (below: direct), with its fast paths and runs; the
+  planes take no VRAM of their own (the mirror's depth buffer, idle while wide); with wide off everything is as it was
+  (VRAM free 358 KB, the screens' targets RGBA8). Old 3DS (the agent, `--quiet`): battle 336 and the world map at full
+  speed wide as sharp; a forest encounter battle (disc1_world's) 2350-2385 ms a beat wide against 2006-2049 sharp: the
+  battle background's polygons past the frame's edges are drawn now (the game culls them by nothing: before, the
+  scissor dropped them before their texture lookup), 3251 batches a beat against 2227, the walk 35 ms against 25.
 
 ## Design
 
@@ -56,12 +61,27 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
 - Fills, VRAM copies and loads touching a frame (gpu.c) are repeated in its plane: a copy between frames with the
   margins its edges reach (the battle's display-to-draw copy in strips).
 - Host: the software renderer draws the second pass into a 1024-wide buffer (dvram in softgpu.c); `--dump` writes
-  the plane. 3DS: a render target per plane and eye (target 5 + k), RGBA5551 like the mirror, drawn in the same
-  passes with the mirror's blending and mask rules; no depth buffer (runs are the mirror's alone). VRAM: 1 MB, made
-  by moving the menu snapshot to linear memory and the screens' targets to RGB8 (no alpha: nothing reads it).
+  the plane.
+- 3DS (ops.once, "direct"): a frame is drawn once, into its plane alone. While the drawing area GP0 E3/E4 set lies in
+  the frame PutDrawEnv began, gp0_state's area and offset are the plane's (wide.c direct_apply; gp0.c tells it of
+  each E3-E5; what the PS1 set is psx_wide_area, the shift psx_wide_dx/dy), so the decoder and the renderer's own
+  walks of the packets (poly1, the world map's chains, runs) put every primitive in the plane as they put it in the
+  frame. emit sends what it would have sent elsewhere (the battle's windows to their layers, the top screen's list)
+  there unshifted; the pointing hand is noted unshifted. The mirror's copy of the frame is made from the plane
+  (wide_sync: the plane's middle blitted over it) only when something reads it: a readback, a page sampled, a copy, a
+  display of the mirror, wide going off. Untextured primitives across the area are spread across the plane
+  (psx_wide_spread, in poly_k too).
+- 3DS memory: one 1024x256 RGBA5551 target per eye, plane k at x 512k, in the mirror's 1 MB depth buffer (left eye's
+  in its upper half, right eye's in its lower), which only runs use and runs into the mirror stop while wide
+  (wide_live, until the depth buffer is cleared after wide went off). The left eye's planes' depth buffer is the
+  lower half (the right eye's target): runs into the planes in 2D only (stereo is a New 3DS's, with time to spare).
+  The same width as the mirror's depth buffer on purpose: Azahar tracks surfaces by address, and a 512-wide depth
+  buffer inside the 1024-wide one failed its checks (the world map, "Region owner has invalid regions").
 - The present draws the shown frame's plane 1:1 (and the menu snapshot is taken from it); the stereo floating window
   masks its outer edges as before.
-- Costs: every primitive in a frame is drawn twice (on the 3DS a second batch; the GPU's fill doubles for the scene).
+- Costs: on the host every primitive in a frame is drawn twice. On the 3DS once, its CPU cost the same as sharp's
+  (Old 3DS-calibrated Azahar, battle 336: 6.5 ms busy a VBlank, the walk 4.1 against 4.0); the GPU fills 400x240
+  instead of 320x218; what is newly visible is drawn (the world map's walk 10.8 ms against 8.4, more blocks).
 
 ### Per mode
 1. **Battles**: wide by the target alone (no x culling). Then the fixed-width effects: the tint tiles, flashes,

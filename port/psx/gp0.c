@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include "blackbox.h"
 #include "gp0.h"
+#include "psx_wide.h"
 #ifndef PORT_HOT_PRIM
 #define PORT_HOT_PRIM
 #endif
@@ -89,6 +90,19 @@ static void set_clut(Gp0Mode *m, unsigned int uv) {
 /* a shift of every drawing area and offset command: a table built for one framebuffer drawn into another's place
  * (the rewards under a battle: port/game/rewards_top.c) */
 int psx_area_dx, psx_area_dy;
+/* the drawing area as the PS1 has it: drawn wide (psx_wide.h, direct), gp0_state's is the plane's meanwhile */
+static void area_vram(int a[4]) {
+    if (psx_wide_pass) {
+        for (int i = 0; i < 4; i++) a[i] = psx_wide_area[i];
+        return;
+    }
+    a[0] = gp0_state.area_x0, a[1] = gp0_state.area_y0, a[2] = gp0_state.area_x1, a[3] = gp0_state.area_y1;
+}
+static int area_display_hits(void) {
+    int a[4];
+    area_vram(a);
+    return psx_display_hits(a[0], a[1], a[2] - a[0] + 1, a[3] - a[1] + 1);
+}
 static unsigned int state_command(unsigned int w0) {
     switch (w0 >> 24) {
     case 0xE1:
@@ -104,15 +118,18 @@ static unsigned int state_command(unsigned int w0) {
         gp0_state.area_x0 = ((w0 & 0x3FF) + psx_area_dx) & 0x3FF;
         gp0_state.area_y0 = (((w0 >> 10) & 0x1FF) + psx_area_dy) & 0x1FF;
         area_hits_valid = 0;
+        if (psx_wide_direct) psx_wide_cmd(0);
         break;
     case 0xE4:
         gp0_state.area_x1 = ((w0 & 0x3FF) + psx_area_dx) & 0x3FF;
         gp0_state.area_y1 = (((w0 >> 10) & 0x1FF) + psx_area_dy) & 0x1FF;
         area_hits_valid = 0;
+        if (psx_wide_direct) psx_wide_cmd(1);
         break;
     case 0xE5:
         gp0_state.ofs_x = sext11((int)(w0 & 0x7FF)) + psx_area_dx;
         gp0_state.ofs_y = sext11((int)((w0 >> 11) & 0x7FF)) + psx_area_dy;
+        if (psx_wide_direct) psx_wide_cmd(2), area_hits_valid = 0;
         break;
     case 0xE6:
         gp0_state.set_mask = w0 & 1;
@@ -206,9 +223,7 @@ PORT_HOT_ANCHOR(0) GP0_HOT_THUMB static unsigned int command(const unsigned int 
         psx_vram_generation++;
         if (cmd != 2) { /* draws stay inside the drawing area; fills count their own rectangle (vram_fill) */
             if (!area_hits_valid || area_hits_version != psx_display_watch_version) {
-                area_hits = psx_display_hits(gp0_state.area_x0, gp0_state.area_y0,
-                                             gp0_state.area_x1 - gp0_state.area_x0 + 1,
-                                             gp0_state.area_y1 - gp0_state.area_y0 + 1);
+                area_hits = area_display_hits();
                 area_hits_version = psx_display_watch_version;
                 area_hits_valid = 1;
             }
@@ -343,10 +358,12 @@ PORT_HOT_ANCHOR(0) GP0_HOT_THUMB static unsigned int command(const unsigned int 
                 v.v >= 176 && v.v <= 212 && !((v.v - 176) % 12);
             if (m.textured && m.ty == 256 && (glyph || battle_name || battle_digits || battle_values)) {
                 psx_gp0_font_probe[10]++;
-                int x0=v.x>gp0_state.area_x0 ? v.x : gp0_state.area_x0;
-                int y0=v.y>gp0_state.area_y0 ? v.y : gp0_state.area_y0;
-                int x1=v.x+wd<gp0_state.area_x1+1 ? v.x+wd : gp0_state.area_x1+1;
-                int y1=v.y+ht<gp0_state.area_y1+1 ? v.y+ht : gp0_state.area_y1+1;
+                int a[4], vx = v.x - (psx_wide_pass ? psx_wide_dx : 0), vy = v.y - (psx_wide_pass ? psx_wide_dy : 0);
+                area_vram(a); /* (VRAM's: drawn wide, the plane's less its shift) */
+                int x0=vx>a[0] ? vx : a[0];
+                int y0=vy>a[1] ? vy : a[1];
+                int x1=vx+wd<a[2]+1 ? vx+wd : a[2]+1;
+                int y1=vy+ht<a[3]+1 ? vy+ht : a[3]+1;
                 if(x1>x0 && y1>y0) {
                     psx_gp0_font_probe[11]++;
                     psx_display_glyph(x0,y0,x1-x0,y1-y0);
@@ -382,8 +399,7 @@ PORT_HOT_PRIM GP0_HOT_THUMB int gp0_tpage_sprite16(const unsigned int *w) {
     if (!psx_display_drawing_on) psx_display_drawing();
     psx_vram_generation++;
     if (!area_hits_valid || area_hits_version != psx_display_watch_version) {
-        area_hits = psx_display_hits(gp0_state.area_x0, gp0_state.area_y0, gp0_state.area_x1 - gp0_state.area_x0 + 1,
-                                     gp0_state.area_y1 - gp0_state.area_y0 + 1);
+        area_hits = area_display_hits();
         area_hits_version = psx_display_watch_version;
         area_hits_valid = 1;
     }
@@ -435,8 +451,7 @@ void gp0_note_sprites(unsigned int texpage, unsigned int n) {
     if (!psx_display_drawing_on) psx_display_drawing();
     psx_vram_generation += n;
     if (!area_hits_valid || area_hits_version != psx_display_watch_version) {
-        area_hits = psx_display_hits(gp0_state.area_x0, gp0_state.area_y0, gp0_state.area_x1 - gp0_state.area_x0 + 1,
-                                     gp0_state.area_y1 - gp0_state.area_y0 + 1);
+        area_hits = area_display_hits();
         area_hits_version = psx_display_watch_version;
         area_hits_valid = 1;
     }
@@ -457,8 +472,7 @@ PORT_HOT_PRIM int gp0_poly_packet(const unsigned int *w, unsigned int len) {
     if ((cmd & 0xE0) != 0x20 || len != need[(cmd >> 2) & 7] || !gp0_backend || !gp0_backend->poly1) return 0;
     if (!psx_display_drawing_on) psx_display_drawing();
     if (!area_hits_valid || area_hits_version != psx_display_watch_version) {
-        area_hits = psx_display_hits(gp0_state.area_x0, gp0_state.area_y0, gp0_state.area_x1 - gp0_state.area_x0 + 1,
-                                     gp0_state.area_y1 - gp0_state.area_y0 + 1);
+        area_hits = area_display_hits();
         area_hits_version = psx_display_watch_version;
         area_hits_valid = 1;
     }
@@ -475,8 +489,7 @@ void gp0_note_polys(unsigned int n) {
     if (!psx_display_drawing_on) psx_display_drawing();
     psx_vram_generation += n;
     if (!area_hits_valid || area_hits_version != psx_display_watch_version) {
-        area_hits = psx_display_hits(gp0_state.area_x0, gp0_state.area_y0, gp0_state.area_x1 - gp0_state.area_x0 + 1,
-                                     gp0_state.area_y1 - gp0_state.area_y0 + 1);
+        area_hits = area_display_hits();
         area_hits_version = psx_display_watch_version;
         area_hits_valid = 1;
     }

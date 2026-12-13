@@ -8,12 +8,13 @@
 #include "psx_wide.h"
 #include "psx_runtime.h"
 
-int psx_wide_on, psx_wide_pass;
+int psx_wide_on, psx_wide_pass, psx_wide_dx, psx_wide_dy, psx_wide_area[4], psx_wide_direct;
 const PsxWideOps *psx_wide_ops;
 extern unsigned int psx_gpu_env_version;
 /* (a clock: drawing environments set, roughly frames drawn. Not VSync(-1), which runs the VBlank's callbacks: the
  * battle's UI list drawn in the middle of a primitive's second pass, into the plane unshifted) */
 static long tick;
+static const PsxWideOps *last_ops; /* (the ops wide was last on with: told when it goes off) */
 
 /* whether the scene is to be wide now (ui_split.c: the option, the game's mode); weak for tests */
 __attribute__((weak)) int port_wide_wanted(void) { return 0; }
@@ -96,6 +97,9 @@ static void pass_begin(int k) {
     saved_state = gp0_state;
     gp0_state.area_x0 = cache.pa[0], gp0_state.area_y0 = cache.pa[1];
     gp0_state.area_x1 = cache.pa[2], gp0_state.area_y1 = cache.pa[3];
+    psx_wide_area[0] = saved_state.area_x0, psx_wide_area[1] = saved_state.area_y0;
+    psx_wide_area[2] = saved_state.area_x1, psx_wide_area[3] = saved_state.area_y1;
+    psx_wide_dx = cache.dx, psx_wide_dy = cache.dy;
     psx_wide_pass = k + 1;
     plane[k].drawn = tick;
 }
@@ -105,27 +109,53 @@ static void pass_end(void) {
 }
 
 /* an untextured primitive across the whole drawing area (a clear, a fade, a tint) across the plane: its vertices on the
- * area's edges moved to the plane's where those are the frame's (pa: the plane's area, already extended) */
+ * area's edges moved to the plane's where those are the frame's. In plane coordinates: a the area as the PS1 has it,
+ * shifted (exclusive), pa the plane's (inclusive, already extended) */
+static void spread_xy(int *x, int *y, int n, const int a[4], const int pa[4]) {
+    int x0 = x[0], x1 = x[0], y0 = y[0], y1 = y[0];
+    for (int i = 1; i < n; i++) {
+        if (x[i] < x0) x0 = x[i];
+        if (x[i] > x1) x1 = x[i];
+        if (y[i] < y0) y0 = y[i];
+        if (y[i] > y1) y1 = y[i];
+    }
+    if (x0 <= a[0] && x1 >= a[2])
+        for (int i = 0; i < n; i++) x[i] = x[i] == x0 ? pa[0] : x[i] == x1 ? pa[2] + 1 : x[i];
+    if (y0 <= a[1] && y1 >= a[3])
+        for (int i = 0; i < n; i++) y[i] = y[i] == y0 ? pa[1] : y[i] == y1 ? pa[3] + 1 : y[i];
+}
 static void spread(Gp0Vtx *v, int n, const Gp0Mode *m) {
     if (m->textured) return;
     const Gp0State *s = &saved_state;
-    int x0 = v[0].x, x1 = v[0].x, y0 = v[0].y, y1 = v[0].y;
-    for (int i = 1; i < n; i++) {
-        if (v[i].x < x0) x0 = v[i].x;
-        if (v[i].x > x1) x1 = v[i].x;
-        if (v[i].y < y0) y0 = v[i].y;
-        if (v[i].y > y1) y1 = v[i].y;
-    }
-    /* (in plane coordinates: the area's edges shifted as the vertices were) */
-    const int ax0 = s->area_x0 + cache.dx, ax1 = s->area_x1 + 1 + cache.dx;
-    const int ay0 = s->area_y0 + cache.dy, ay1 = s->area_y1 + 1 + cache.dy;
-    if (x0 <= ax0 && x1 >= ax1)
-        for (int i = 0; i < n; i++) v[i].x = v[i].x == x0 ? cache.pa[0] : v[i].x == x1 ? cache.pa[2] + 1 : v[i].x;
-    if (y0 <= ay0 && y1 >= ay1)
-        for (int i = 0; i < n; i++) v[i].y = v[i].y == y0 ? cache.pa[1] : v[i].y == y1 ? cache.pa[3] + 1 : v[i].y;
+    int x[4], y[4];
+    /* (the area's edges shifted as the vertices were) */
+    const int a[4] = {s->area_x0 + cache.dx, s->area_y0 + cache.dy, s->area_x1 + 1 + cache.dx, s->area_y1 + 1 + cache.dy};
+    for (int i = 0; i < n; i++) x[i] = v[i].x, y[i] = v[i].y;
+    spread_xy(x, y, n, a, cache.pa);
+    for (int i = 0; i < n; i++) v[i].x = x[i], v[i].y = y[i];
+}
+/* (direct: the area as the PS1 has it is psx_wide_area, the plane's gp0_state's) */
+void psx_wide_spread(int *x, int *y, int n) {
+    const int a[4] = {psx_wide_area[0] + psx_wide_dx, psx_wide_area[1] + psx_wide_dy, psx_wide_area[2] + 1 + psx_wide_dx,
+                      psx_wide_area[3] + 1 + psx_wide_dy};
+    const int pa[4] = {gp0_state.area_x0, gp0_state.area_y0, gp0_state.area_x1, gp0_state.area_y1};
+    spread_xy(x, y, n, a, pa);
+}
+static void spread_direct(Gp0Vtx *t, const Gp0Vtx *v, int n) {
+    int x[4], y[4];
+    for (int i = 0; i < n; i++) t[i] = v[i], x[i] = v[i].x, y[i] = v[i].y;
+    psx_wide_spread(x, y, n);
+    for (int i = 0; i < n; i++) t[i].x = x[i], t[i].y = y[i];
 }
 
+/* (direct: the vertices are the plane's already; an untextured one across the area spread) */
 static void w_poly(const Gp0Mode *m, const Gp0Vtx *v, int n) {
+    if (psx_wide_direct) {
+        Gp0Vtx t[4];
+        if (psx_wide_pass && !m->textured && n <= 4) spread_direct(t, v, n), v = t;
+        inner->poly(m, v, n);
+        return;
+    }
     inner->poly(m, v, n);
     const int k = area_plane();
     if (k < 0) return;
@@ -138,6 +168,7 @@ static void w_poly(const Gp0Mode *m, const Gp0Vtx *v, int n) {
 }
 static void w_line(const Gp0Mode *m, const Gp0Vtx *a, const Gp0Vtx *b) {
     inner->line(m, a, b);
+    if (psx_wide_direct) return;
     const int k = area_plane();
     if (k < 0) return;
     Gp0Vtx t[2] = {*a, *b};
@@ -147,6 +178,15 @@ static void w_line(const Gp0Mode *m, const Gp0Vtx *a, const Gp0Vtx *b) {
     pass_end();
 }
 static void w_rect(const Gp0Mode *m, const Gp0Vtx *v, int w, int h) {
+    if (psx_wide_direct) {
+        if (psx_wide_pass && !m->textured) {
+            Gp0Vtx t[2] = {*v, *v};
+            t[1].x += w, t[1].y += h;
+            spread_direct(t, t, 2);
+            inner->rect(m, &t[0], t[1].x - t[0].x, t[1].y - t[0].y);
+        } else inner->rect(m, v, w, h);
+        return;
+    }
     inner->rect(m, v, w, h);
     const int k = area_plane();
     if (k < 0) return;
@@ -160,11 +200,11 @@ static void w_rect(const Gp0Mode *m, const Gp0Vtx *v, int w, int h) {
 }
 /* (the backend's own fast paths take a primitive's words as they are: in a frame, given to the decoder instead) */
 static int w_sprite16(unsigned int tp, unsigned int cmd, unsigned int xy, unsigned int uvc) {
-    if (psx_wide_on && area_plane() >= 0) return 0;
+    if (psx_wide_on && !psx_wide_direct && area_plane() >= 0) return 0;
     return inner->sprite16(tp, cmd, xy, uvc);
 }
 static int w_poly1(const unsigned int *w) {
-    if (psx_wide_on && area_plane() >= 0) return 0;
+    if (psx_wide_on && !psx_wide_direct && area_plane() >= 0) return 0;
     return inner->poly1(w);
 }
 
@@ -180,14 +220,70 @@ void psx_wide_wrap(void) {
     gp0_backend = &wrapped;
 }
 
+/* ---- direct (ops.once): the drawing state the plane's while a frame is drawn ----------------------------------
+ * gp0_state's area and offset are the plane's while the area set is inside the frame PutDrawEnv began: every way a
+ * primitive is drawn (the decoder, the backend's own walks of the packets) puts it in the plane as it would have put
+ * it in the frame, once. What the PS1 set is kept here (and psx_wide_area while in a plane) */
+static int raw_area[4], raw_ofs[2];
+static void direct_apply(void) {
+    Gp0State *s = &gp0_state;
+    int x, y, w, h, r[4], k = -1;
+    psx_gpu_draw_area(&x, &y, &w, &h);
+    if (is_frame(w, h) && raw_area[0] >= x && raw_area[1] >= y && raw_area[2] < x + w && raw_area[3] < y + h) {
+        k = plane_for(x, y, w, h);
+        if (!to_plane(k, raw_area[0], raw_area[1], raw_area[2] + 1, raw_area[3] + 1, 1, r)) k = -1;
+    }
+    if (k < 0) {
+        s->area_x0 = raw_area[0], s->area_y0 = raw_area[1], s->area_x1 = raw_area[2], s->area_y1 = raw_area[3];
+        s->ofs_x = raw_ofs[0], s->ofs_y = raw_ofs[1];
+        psx_wide_pass = 0;
+        return;
+    }
+    psx_wide_dx = WIDE_X - x, psx_wide_dy = (WIDE_H - h) / 2 - y;
+    s->area_x0 = r[0], s->area_y0 = r[1], s->area_x1 = r[2] - 1, s->area_y1 = r[3] - 1;
+    s->ofs_x = raw_ofs[0] + psx_wide_dx, s->ofs_y = raw_ofs[1] + psx_wide_dy;
+    for (int i = 0; i < 4; i++) psx_wide_area[i] = raw_area[i];
+    psx_wide_pass = k + 1;
+    plane[k].drawn = tick;
+}
+/* gp0.c: GP0 E3 (0), E4 (1) or E5 (2) has just set gp0_state's field as the PS1 has it */
+void psx_wide_cmd(int which) {
+    const Gp0State *s = &gp0_state;
+    if (which == 0) raw_area[0] = s->area_x0, raw_area[1] = s->area_y0;
+    else if (which == 1) raw_area[2] = s->area_x1, raw_area[3] = s->area_y1;
+    else raw_ofs[0] = s->ofs_x, raw_ofs[1] = s->ofs_y;
+    direct_apply();
+}
+static void direct_set(int on) {
+    Gp0State *s = &gp0_state;
+    if (on == psx_wide_direct) return;
+    if (on) {
+        raw_area[0] = s->area_x0, raw_area[1] = s->area_y0, raw_area[2] = s->area_x1, raw_area[3] = s->area_y1;
+        raw_ofs[0] = s->ofs_x, raw_ofs[1] = s->ofs_y;
+        psx_wide_direct = 1;
+        direct_apply();
+    } else {
+        s->area_x0 = raw_area[0], s->area_y0 = raw_area[1], s->area_x1 = raw_area[2], s->area_y1 = raw_area[3];
+        s->ofs_x = raw_ofs[0], s->ofs_y = raw_ofs[1];
+        psx_wide_direct = psx_wide_pass = 0;
+    }
+}
+
 /* PutDrawEnv's: whether the scene is wide is decided as each frame's drawing begins */
 void psx_wide_env(void) {
     tick++;
     const int on = port_wide_wanted() && psx_wide_ops;
     if (on && !psx_wide_on)
         for (int k = 0; k < WIDE_PLANES; k++) plane[k].used = 0; /* (what they held is from before: drawn afresh) */
-    if (on != psx_wide_on) port_log("wide: %s\n", on ? "on" : "off");
+    if (on != psx_wide_on) {
+        port_log("wide: %s\n", on ? "on" : "off");
+        const PsxWideOps *ops = on ? psx_wide_ops : last_ops;
+        if (ops && ops->state) ops->state(on);
+    }
+    if (on) last_ops = psx_wide_ops;
     psx_wide_on = on;
+    direct_set(on && psx_wide_ops->once);
+    if (psx_wide_direct) direct_apply(); /* (the frame begun: its plane, the PS1's state as it was until set again) */
 }
 
 /* ---- VRAM written outside the decoder ----------------------------------------------------------------------- */
@@ -271,4 +367,4 @@ static void soft_load(int k, int x, int y, int sx, int sy, int w, int h) {
     for (int j = 0; j < h; j++)
         for (int i = 0; i < w; i++) d[(y + j) * 1024 + x + i] = psx_vram[((sy + j) & 511) * 1024 + ((sx + i) & 1023)];
 }
-const PsxWideOps psx_wide_soft_ops = {soft_fill, soft_copy, soft_load};
+const PsxWideOps psx_wide_soft_ops = {soft_fill, soft_copy, soft_load, 0, 0};

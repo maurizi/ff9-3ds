@@ -6,7 +6,12 @@
  * margins, and what spans the frame (clears, fades, tints) spans the plane. Fills, copies and loads touching a frame
  * do the same to its plane. VRAM, and the mirror of it, keep the PS1's frame as it was: whatever reads the frame
  * back (screen grabs, the swirl, StoreImage) reads what it always did. A backend draws the second pass into the
- * plane while psx_wide_pass is set (1 + the plane), in plane coordinates, with gp0_state's area the plane's. */
+ * plane while psx_wide_pass is set (1 + the plane), in plane coordinates, with gp0_state's area the plane's.
+ *
+ * A backend with ops.once (the 3DS) draws a frame once, into its plane alone: gp0_state's drawing area and offset are
+ * the plane's while the frame is drawn (psx_wide_direct). It keeps its copy of the frame in VRAM up to date itself,
+ * from the plane, when something reads it. What it would have drawn elsewhere (a window into a UI layer) it draws
+ * there, unshifted (psx_wide_dx, psx_wide_dy, psx_wide_area). */
 #ifndef PSX_WIDE_H
 #define PSX_WIDE_H
 
@@ -17,6 +22,14 @@
 
 extern int psx_wide_on;   /* wanted now (port_wide_wanted, at each PutDrawEnv) */
 extern int psx_wide_pass; /* 1 + the plane a primitive is being drawn into (0: VRAM) */
+/* in a pass: the shift from VRAM's coordinates to the plane's, and the drawing area as it was (VRAM's, inclusive) */
+extern int psx_wide_dx, psx_wide_dy, psx_wide_area[4];
+/* ops.once's way: gp0_state's area and offset are the plane's while a frame is drawn (psx_wide_pass set the while), so
+ * the backend's own fast paths draw into it too, once. gp0.c tells wide.c of each E3-E5 (psx_wide_cmd) */
+extern int psx_wide_direct;
+void psx_wide_cmd(int which);
+/* an untextured primitive's vertices (plane coordinates) across the whole area: spread across the plane */
+void psx_wide_spread(int *x, int *y, int n);
 
 /* a backend's own planes (the PC's software renderer: buffers; the 3DS: render targets) */
 typedef struct {
@@ -24,6 +37,8 @@ typedef struct {
     /* plane ks's rectangle to plane kd's (ks == kd possible: a frame's own pixels moved) */
     void (*copy)(int ks, int sx, int sy, int kd, int dx, int dy, int w, int h);
     void (*load)(int k, int x, int y, int sx, int sy, int w, int h); /* VRAM's (sx, sy) to the plane's (x, y) */
+    int once;                /* a frame's primitives drawn into the plane alone (above) */
+    void (*state)(int on);   /* (optional) wide coming on or going off, before psx_wide_on changes */
 } PsxWideOps;
 extern const PsxWideOps *psx_wide_ops;
 extern const PsxWideOps psx_wide_soft_ops; /* (the software renderer's: wide.c) */
