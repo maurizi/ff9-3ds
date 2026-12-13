@@ -2103,7 +2103,31 @@ static void wide_state(int on) {
     depth_clear = 1;
     wide_leaving = 1;
 }
-static const PsxWideOps ctr_wide_ops = {wide_fill, wide_copy, wide_load, 1, wide_state};
+/* a screen grab's part in the margins (psx_wide.h, wide.c grab_margins): plane ks's pixels drawn into plane kd's as
+ * texture_for_drawn's 15-bit page is drawn, its two passes split by the texels' bit 15 (the planes' alpha). Only the
+ * semi-transparent case (every grab the battle effects make): opaque, alpha couldn't tell texel 0 from the rest */
+static void wide_grab(int ks, float sx0, float sy0, float sx1, float sy1, int kd, int dx, int dy, int w, int h, int semi,
+                      int abr, int raw, int r, int g, int b) {
+    if (!wide_rt[0] || w <= 0 || h <= 0 || ks == kd || !semi) return;
+    static const u16 sc[4] = {0, 0, WIDE_W, WIDE_H};
+    wide_source_drawn(5 + ks);
+    const int saved = cur_target, saved_mask = cur_mask;
+    cur_target = 5 + kd;
+    wide_stale[kd] = 1;
+    cur_mask = (gp0_state.set_mask ? MASK_SET : 0) | (gp0_state.check_mask ? MASK_CHECK : 0);
+    const u32 bgr = (u32)b << 16 | (u32)g << 8 | (u32)r; /* (vcolor_scene's x 31/32: TEX_RGB, defined further on) */
+    const u32 c = raw ? 0xFF808080u : 0xFF000000u | ((((bgr & 0xFF00FFu) * 31u) >> 5 & 0xFF00FFu) | (((bgr & 0x00FF00u) * 31u) >> 5 & 0x00FF00u));
+    const float ox = (float)WIDE_PX(ks);
+    for (int eye = 0; eye < 2; eye++)
+        for (int p = 0; p < 2; p++) {
+            Vtx *v = alloc_vtx(6);
+            quad(v, dx, dy, dx + w, dy + h, sx0 + ox, sy0, sx1 + ox, sy1, c);
+            add_batch(p ? K_PAGE_SEMI : K_PAGE_OP, p ? abr : NO_BLEND, 1 << eye, sc, &wide_tex[eye], v - vb, 6);
+        }
+    cur_target = saved;
+    cur_mask = saved_mask;
+}
+static const PsxWideOps ctr_wide_ops = {wide_fill, wide_copy, wide_load, 1, wide_state, wide_grab};
 
 /* ---- textures ----------------------------------------------------------------------------------------------- */
 
@@ -3070,7 +3094,11 @@ __attribute__((noinline, cold)) static C3D_Tex *texture_for_drawn(const Gp0Mode 
      * swirl at 25-31 ms a frame in Azahar, the transition's lag on a 3DS) */
     if (m->depth == 2 && m->semi && !gp0_state.twin_mask_x && !gp0_state.twin_mask_y && u1 >= u0 && v1 >= v0) {
         int x0 = m->tx + u0, y0 = m->ty + v0, x1 = m->tx + u1 + 1, y1 = m->ty + v1 + 1;
-        int apart = x1 <= gp0_state.area_x0 || x0 > gp0_state.area_x1 || y1 <= gp0_state.area_y0 || y0 > gp0_state.area_y1;
+        /* (the area in VRAM: drawn wide, gp0_state's is the plane's, psx_wide_area the PS1's. Taken as the plane's, the
+         * other frame's pages at x 320-447 overlapped it: Doomsday's feedback blur sampled a stale copy, in bands) */
+        const int ax0 = psx_wide_pass ? psx_wide_area[0] : gp0_state.area_x0, ax1 = psx_wide_pass ? psx_wide_area[2] : gp0_state.area_x1;
+        const int ay0 = psx_wide_pass ? psx_wide_area[1] : gp0_state.area_y0, ay1 = psx_wide_pass ? psx_wide_area[3] : gp0_state.area_y1;
+        int apart = x1 <= ax0 || x0 > ax1 || y1 <= ay0 || y0 > ay1;
         if (apart && x1 <= VW && y1 <= VH && gpu_owned(x0, y0, x1, y1)) {
             wide_reads(x0, y0, x1, y1, 2);
             int cx0, cy0, cx1, cy1; /* (the mirror current there: cells the CPU wrote since) */
@@ -3966,7 +3994,8 @@ HOT_DRAW static inline __attribute__((always_inline)) int poly_k(const unsigned 
         x[i] = (int)(xy & 0x7FF) - (int)((xy & 0x400) << 1) + ox;
         y[i] = (int)((xy >> 16) & 0x7FF) - (int)((xy >> 15) & 0x800) + oy;
     }
-    if (__builtin_expect(psx_wide_pass, 0) && !textured) psx_wide_spread(x, y, nv); /* (across the area: the plane's) */
+    if (__builtin_expect(psx_wide_pass, 0) && (!textured || (nv == 4 && m.depth != 2)))
+        psx_wide_spread_t(x, y, nv, textured); /* (across the area: the plane's; wide.c) */
     /* (what is off the drawing area left before its texture is looked up: a crowd's models, mostly) */
     /* (the PS1's triangles (0,1,2) and (1,3,2), each skipped 1024 or more wide or 512 or more high: r_poly) */
     int x0 = imin(imin(x[0], x[1]), x[2]), x1 = imax(imax(x[0], x[1]), x[2]);

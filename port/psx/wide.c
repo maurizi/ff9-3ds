@@ -113,7 +113,7 @@ static void pass_end(void) {
  * shifted (exclusive), pa the plane's (inclusive, already extended) */
 /* an untextured primitive across the area spread across the plane; and an upright rectangle with an edge on the
  * area's edge, that edge on the plane's (a battle's tint and flashes are tiles across the frame: 8 of 80x110) */
-static void spread_xy(int *x, int *y, int n, const int a[4], const int pa[4]) {
+static void spread_xy(int *x, int *y, int n, const int a[4], const int pa[4], int textured) {
     int x0 = x[0], x1 = x[0], y0 = y[0], y1 = y[0];
     for (int i = 1; i < n; i++) {
         if (x[i] < x0) x0 = x[i];
@@ -127,6 +127,18 @@ static void spread_xy(int *x, int *y, int n, const int a[4], const int pa[4]) {
         for (int i = 0; i < 4; i++)
             if ((x[i] != x0 && x[i] != x1) || (y[i] != y0 && y[i] != y1)) upright = 0;
     }
+    if (textured) {
+        /* (textured: an upright rectangle exactly the frame's width or height, an overlay across the screen (a summon's
+         * veil, Leviathan's water), stretched to the plane's, as Memoria stretches its full-width faces. Not a face
+         * of the scene reaching past the edges) */
+        if (!upright) return;
+        const int wx = x0 == a[0] && (x1 == a[2] || x1 == a[2] - 1), wy = y0 == a[1] && (y1 == a[3] || y1 == a[3] - 1);
+        for (int i = 0; i < n; i++) {
+            if (wx) x[i] = x[i] == x0 ? pa[0] : pa[2] + 1;
+            if (wy) y[i] = y[i] == y0 ? pa[1] : pa[3] + 1;
+        }
+        return;
+    }
     const int whole_x = x0 <= a[0] && x1 >= a[2], whole_y = y0 <= a[1] && y1 >= a[3];
     const int to_l = whole_x || (upright && x0 == a[0]), to_r = whole_x || (upright && (x1 == a[2] || x1 == a[2] - 1));
     const int to_t = whole_y || (upright && y0 == a[1]), to_b = whole_y || (upright && (y1 == a[3] || y1 == a[3] - 1));
@@ -136,35 +148,103 @@ static void spread_xy(int *x, int *y, int n, const int a[4], const int pa[4]) {
         for (int i = 0; i < n; i++) y[i] = to_t && y[i] == y0 ? pa[1] : to_b && y[i] == y1 ? pa[3] + 1 : y[i];
 }
 static void spread(Gp0Vtx *v, int n, const Gp0Mode *m) {
-    if (m->textured) return;
+    if (m->textured && (n != 4 || m->depth == 2)) return; /* (a frame's own pixels: grab_margins) */
     const Gp0State *s = &saved_state;
     int x[4], y[4];
     /* (the area's edges shifted as the vertices were) */
     const int a[4] = {s->area_x0 + cache.dx, s->area_y0 + cache.dy, s->area_x1 + 1 + cache.dx, s->area_y1 + 1 + cache.dy};
     for (int i = 0; i < n; i++) x[i] = v[i].x, y[i] = v[i].y;
-    spread_xy(x, y, n, a, cache.pa);
+    spread_xy(x, y, n, a, cache.pa, m->textured);
     for (int i = 0; i < n; i++) v[i].x = x[i], v[i].y = y[i];
 }
 /* (direct: the area as the PS1 has it is psx_wide_area, the plane's gp0_state's) */
-void psx_wide_spread(int *x, int *y, int n) {
+void psx_wide_spread_t(int *x, int *y, int n, int textured) {
     const int a[4] = {psx_wide_area[0] + psx_wide_dx, psx_wide_area[1] + psx_wide_dy, psx_wide_area[2] + 1 + psx_wide_dx,
                       psx_wide_area[3] + 1 + psx_wide_dy};
     const int pa[4] = {gp0_state.area_x0, gp0_state.area_y0, gp0_state.area_x1, gp0_state.area_y1};
-    spread_xy(x, y, n, a, pa);
+    spread_xy(x, y, n, a, pa, textured);
 }
-static void spread_direct(Gp0Vtx *t, const Gp0Vtx *v, int n) {
+void psx_wide_spread(int *x, int *y, int n) { psx_wide_spread_t(x, y, n, 0); }
+static void spread_direct(Gp0Vtx *t, const Gp0Vtx *v, int n, int textured) {
     int x[4], y[4];
     for (int i = 0; i < n; i++) t[i] = v[i], x[i] = v[i].x, y[i] = v[i].y;
-    psx_wide_spread(x, y, n);
+    psx_wide_spread_t(x, y, n, textured);
     for (int i = 0; i < n; i++) t[i].x = x[i], t[i].y = y[i];
+}
+
+
+
+/* ---- screen grabs --------------------------------------------------------------------------------------------
+ * Battle effects draw the frame on screen back over the one being drawn, scaled (zoom and feedback blurs, a summon's
+ * picture: a grid of upright 15-bit textured quads sampling the other framebuffer, semi-transparent). VRAM has the
+ * PS1's 320 columns of it; its plane has them all. A quad with an edge on the frame's edge is carried on into the
+ * margins, sampling the source frame's plane at the quad's own scale (ops->grab): the parts of the quad, extended to
+ * the plane's edges, outside the quad itself. */
+static void grab_margins(const Gp0Mode *m, const int x[4], const int y[4], const int u[4], const int v[4], int kd,
+                         const int fa[4], const int pa[4], int r, int g, int b) {
+    if (!psx_wide_ops || !psx_wide_ops->grab || !m->textured || m->depth != 2) return;
+    int xa = x[0], xb = x[0], ya = y[0], yb = y[0];
+    for (int i = 1; i < 4; i++) {
+        if (x[i] < xa) xa = x[i];
+        if (x[i] > xb) xb = x[i];
+        if (y[i] < ya) ya = y[i];
+        if (y[i] > yb) yb = y[i];
+    }
+    if (xa == xb || ya == yb) return;
+    int ua = 0, ub = 0, va = 0, vb = 0;
+    for (int i = 0; i < 4; i++) { /* (upright, its texels mapped along each axis alone) */
+        if ((x[i] != xa && x[i] != xb) || (y[i] != ya && y[i] != yb)) return;
+        if (x[i] == xa) ua = u[i]; else ub = u[i];
+        if (y[i] == ya) va = v[i]; else vb = v[i];
+    }
+    for (int i = 0; i < 4; i++)
+        if (u[i] != (x[i] == xa ? ua : ub) || v[i] != (y[i] == ya ? va : vb)) return;
+    const int to_l = xa <= fa[0], to_r = xb >= fa[2] - 1, to_t = ya <= fa[1], to_b = yb >= fa[3] - 1;
+    if (!to_l && !to_r && !to_t && !to_b) return;
+    /* (the source: the frame its texels lie in) */
+    const int X = m->tx + ua, Y = m->ty + va;
+    int ks = 0;
+    for (; ks < WIDE_PLANES; ks++)
+        if (plane[ks].used && X >= plane[ks].x && X < plane[ks].x + plane[ks].w && Y >= plane[ks].y && Y < plane[ks].y + plane[ks].h) break;
+    if (ks == WIDE_PLANES) return;
+    const float dudx = (float)(ub - ua) / (float)(xb - xa), dvdy = (float)(vb - va) / (float)(yb - ya);
+    const float px0 = (float)(X - plane[ks].x + WIDE_X), py0 = (float)(Y - plane[ks].y + (WIDE_H - plane[ks].h) / 2);
+    const int ex0 = to_l ? pa[0] : xa, ex1 = to_r ? pa[2] : xb, ey0 = to_t ? pa[1] : ya, ey1 = to_b ? pa[3] : yb;
+    /* (left and right full height, top and bottom between them) */
+    const int s[4][4] = {{ex0, ey0, xa, ey1}, {xb, ey0, ex1, ey1}, {xa, ey0, xb, ya}, {xa, yb, xb, ey1}};
+    for (int i = 0; i < 4; i++) {
+        if (s[i][2] <= s[i][0] || s[i][3] <= s[i][1]) continue;
+        const float sx0 = px0 + (float)(s[i][0] - xa) * dudx, sx1 = px0 + (float)(s[i][2] - xa) * dudx;
+        const float sy0 = py0 + (float)(s[i][1] - ya) * dvdy, sy1 = py0 + (float)(s[i][3] - ya) * dvdy;
+        psx_wide_ops->grab(ks, sx0, sy0, sx1, sy1, kd, s[i][0], s[i][1], s[i][2] - s[i][0], s[i][3] - s[i][1], m->semi,
+                           m->abr, m->raw, r, g, b);
+    }
+    plane[kd].drawn = tick;
+}
+static void grab_poly(const Gp0Mode *m, const Gp0Vtx *v, int n, int kd, const int fa[4], const int pa[4]) {
+    if (n != 4 || !m->textured || m->depth != 2) return;
+    int x[4], y[4], u[4], vv[4];
+    for (int i = 0; i < 4; i++) x[i] = v[i].x, y[i] = v[i].y, u[i] = v[i].u, vv[i] = v[i].v;
+    grab_margins(m, x, y, u, vv, kd, fa, pa, v[0].r, v[0].g, v[0].b);
+}
+/* (direct: the frame's area and the plane's, in the plane's coordinates, ends exclusive) */
+static void direct_areas(int fa[4], int pa[4]) {
+    fa[0] = psx_wide_area[0] + psx_wide_dx, fa[1] = psx_wide_area[1] + psx_wide_dy;
+    fa[2] = psx_wide_area[2] + 1 + psx_wide_dx, fa[3] = psx_wide_area[3] + 1 + psx_wide_dy;
+    pa[0] = gp0_state.area_x0, pa[1] = gp0_state.area_y0, pa[2] = gp0_state.area_x1 + 1, pa[3] = gp0_state.area_y1 + 1;
 }
 
 /* (direct: the vertices are the plane's already; an untextured one across the area spread) */
 static void w_poly(const Gp0Mode *m, const Gp0Vtx *v, int n) {
     if (psx_wide_direct) {
         Gp0Vtx t[4];
-        if (psx_wide_pass && !m->textured && n <= 4) spread_direct(t, v, n), v = t;
+        if (psx_wide_pass && n <= 4 && (!m->textured || (n == 4 && m->depth != 2))) spread_direct(t, v, n, m->textured), v = t;
         inner->poly(m, v, n);
+        if (psx_wide_pass && n == 4 && m->textured && m->depth == 2) {
+            int fa[4], pa[4];
+            direct_areas(fa, pa);
+            grab_poly(m, v, n, psx_wide_pass - 1, fa, pa);
+        }
         return;
     }
     inner->poly(m, v, n);
@@ -176,6 +256,12 @@ static void w_poly(const Gp0Mode *m, const Gp0Vtx *v, int n) {
     spread(t, n, m);
     inner->poly(m, t, n);
     pass_end();
+    if (n == 4 && m->textured && m->depth == 2) {
+        const Gp0State *st = &saved_state;
+        const int fa[4] = {st->area_x0 + cache.dx, st->area_y0 + cache.dy, st->area_x1 + 1 + cache.dx, st->area_y1 + 1 + cache.dy};
+        const int pa[4] = {cache.pa[0], cache.pa[1], cache.pa[2] + 1, cache.pa[3] + 1};
+        grab_poly(m, t, n, k, fa, pa);
+    }
 }
 static void w_line(const Gp0Mode *m, const Gp0Vtx *a, const Gp0Vtx *b) {
     inner->line(m, a, b);
@@ -193,7 +279,7 @@ static void w_rect(const Gp0Mode *m, const Gp0Vtx *v, int w, int h) {
         if (psx_wide_pass && !m->textured) {
             Gp0Vtx t[2] = {*v, *v};
             t[1].x += w, t[1].y += h;
-            spread_direct(t, t, 2);
+            spread_direct(t, t, 2, 0);
             inner->rect(m, &t[0], t[1].x - t[0].x, t[1].y - t[0].y);
         } else inner->rect(m, v, w, h);
         return;
@@ -216,7 +302,23 @@ static int w_sprite16(unsigned int tp, unsigned int cmd, unsigned int xy, unsign
 }
 static int w_poly1(const unsigned int *w) {
     if (psx_wide_on && !psx_wide_direct && area_plane() >= 0) return 0;
-    return inner->poly1(w);
+    const int r = inner->poly1(w);
+    /* (a textured quad, flat: POLY_FT4's words, the 3DS's fast path) */
+    if (r && psx_wide_pass && (w[0] >> 26) == (0x2C >> 2) && ((w[4] >> 16) >> 7 & 3) == 2) {
+        const unsigned tp = w[4] >> 16;
+        Gp0Mode m = {1, (int)(w[0] >> 24) & 1, (int)(w[0] >> 25) & 1, 0, (int)(tp >> 5) & 3, 2, (int)(tp & 15) * 64,
+                     (int)((tp >> 4) & 1) * 256, 0, 0};
+        int x[4], y[4], u[4], v[4], fa[4], pa[4];
+        for (int i = 0; i < 4; i++) {
+            const unsigned xy = w[1 + 2 * i], uv = w[2 + 2 * i];
+            x[i] = (int)(xy & 0x7FF) - (int)((xy & 0x400) << 1) + gp0_state.ofs_x;
+            y[i] = (int)((xy >> 16) & 0x7FF) - (int)((xy >> 15) & 0x800) + gp0_state.ofs_y;
+            u[i] = uv & 0xFF, v[i] = (uv >> 8) & 0xFF;
+        }
+        direct_areas(fa, pa);
+        grab_margins(&m, x, y, u, v, psx_wide_pass - 1, fa, pa, w[0] & 0xFF, (w[0] >> 8) & 0xFF, (w[0] >> 16) & 0xFF);
+    }
+    return r;
 }
 
 void psx_wide_wrap(void) {
@@ -400,4 +502,40 @@ static void soft_load(int k, int x, int y, int sx, int sy, int w, int h) {
     for (int j = 0; j < h; j++)
         for (int i = 0; i < w; i++) d[(y + j) * 1024 + x + i] = psx_vram[((sy + j) & 511) * 1024 + ((sx + i) & 1023)];
 }
-const PsxWideOps psx_wide_soft_ops = {soft_fill, soft_copy, soft_load, 0, 0};
+static unsigned short soft_blend(unsigned short bk, unsigned short f, int abr) {
+    int c[3];
+    for (int i = 0; i < 3; i++) {
+        const int b = (bk >> (5 * i)) & 31, t = (f >> (5 * i)) & 31;
+        int o = abr == 0 ? (b + t) >> 1 : abr == 1 ? b + t : abr == 2 ? b - t : b + (t >> 2);
+        c[i] = o < 0 ? 0 : o > 31 ? 31 : o;
+    }
+    return (unsigned short)(c[0] | c[1] << 5 | c[2] << 10);
+}
+static void soft_grab(int ks, float sx0, float sy0, float sx1, float sy1, int kd, int dx, int dy, int w, int h, int semi,
+                      int abr, int raw, int r, int g, int b) {
+    const unsigned short *s = psx_wide_plane(ks);
+    unsigned short *d = psx_wide_plane(kd);
+    const int mod[3] = {r, g, b};
+    for (int j = 0; j < h; j++) {
+        const int sy = (int)(sy0 + (sy1 - sy0) * ((float)j + 0.5f) / (float)h);
+        if (dy + j < 0 || dy + j >= WIDE_H || sy < 0 || sy >= WIDE_H) continue;
+        for (int i = 0; i < w; i++) {
+            const int sx = (int)(sx0 + (sx1 - sx0) * ((float)i + 0.5f) / (float)w);
+            if (dx + i < 0 || dx + i >= 1024 || sx < 0 || sx >= 1024) continue;
+            const unsigned short t = s[sy * 1024 + sx];
+            if (!t) continue; /* (texel 0: transparent) */
+            unsigned short c = t & 0x7FFF;
+            if (!raw) {
+                int o = 0;
+                for (int k = 0; k < 3; k++) {
+                    int v = ((c >> (5 * k)) & 31) * mod[k] / 128;
+                    o |= (v > 31 ? 31 : v) << (5 * k);
+                }
+                c = (unsigned short)o;
+            }
+            unsigned short *p = &d[(dy + j) * 1024 + dx + i];
+            *p = (semi && (t & 0x8000) ? soft_blend(*p, c, abr) : c) | (t & 0x8000);
+        }
+    }
+}
+const PsxWideOps psx_wide_soft_ops = {soft_fill, soft_copy, soft_load, 0, 0, soft_grab};

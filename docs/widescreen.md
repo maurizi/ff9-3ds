@@ -105,7 +105,18 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   spread: an upright rectangle (a rect, or a quad of two x and two y values) with an edge on the area's edge now has
   that edge on the plane's (wide.c spread_xy; projected polygons are left as they are). 46 -> 14 spells. Left: screen
   grabs drawn back over the frame (ghosting, Doomsday's feedback blur, a summon's frozen picture), textured from VRAM,
-  which holds the PS1's 320 columns only. Not yet: scripted reveals
+  which holds the PS1's 320 columns only.
+- 2026-12-13: screen grabs. The 14 left were nearly all one mechanism: the frame on screen drawn back over the one being
+  drawn, scaled, as a grid of upright semi-transparent 15-bit quads sampling the other framebuffer (zoom and feedback
+  blurs, summons: Ifrit, Atomos, Carbuncle, Ramuh, Ark, Leviathan, Doomsday, Roulette). A quad with an edge on the
+  frame's edge is carried on into the margins from the source frame's plane at the quad's own scale (wide.c
+  grab_margins; a new op, PsxWideOps.grab: the host's a loop, the 3DS's texture_for_drawn's two page passes reading
+  wide_tex). And an upright textured rectangle exactly the frame's width or height is stretched to the plane's, as
+  Memoria stretches its full-width faces. The host's sweep: 14 -> 9 spells, none new; left: Phoenix's fire, Madeen's
+  streaks, a few single frames. On the 3DS, drawn wide, texture_for_drawn took gp0_state's area (the plane's) for the
+  PS1's: the other frame's pages overlapped it, and the grab read a stale copy, in bands (Doomsday, wide only): now
+  psx_wide_area. Old 3DS: the wide world map battle 2005 ms a beat; Doomsday's spell, short of full speed sharp too, at
+  its heaviest beats 2251 / 2087 sharp and 2479 / 2194 / 2163 wide. Not yet: scripted reveals
   (actors placed or walking in the margins: Memoria's list), script-set screen viewports (field 2220's BGVPORT).
 
 ## Design

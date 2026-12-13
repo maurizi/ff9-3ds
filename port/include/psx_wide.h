@@ -30,6 +30,8 @@ extern int psx_wide_direct;
 void psx_wide_cmd(int which);
 /* an untextured primitive's vertices (plane coordinates) across the whole area: spread across the plane */
 void psx_wide_spread(int *x, int *y, int n);
+/* (textured: an upright rectangle exactly the frame's width or height alone, stretched; not a frame's own pixels) */
+void psx_wide_spread_t(int *x, int *y, int n, int textured);
 /* direct: the PS1's drawing area (x0, y0, x1, y1 inclusive) and offset, gp0_state holding the plane's */
 void psx_wide_raw(int area[4], int ofs[2]);
 /* direct: the decoder's wide state, kept across a paused walk with its gp0_state (gpu.c) */
@@ -45,6 +47,12 @@ typedef struct {
     void (*load)(int k, int x, int y, int sx, int sy, int w, int h); /* VRAM's (sx, sy) to the plane's (x, y) */
     int once;                /* a frame's primitives drawn into the plane alone (above) */
     void (*state)(int on);   /* (optional) wide coming on or going off, before psx_wide_on changes */
+    /* (optional) a screen grab's part in the margins: plane ks's rectangle [sx0,sx1)x[sy0,sy1) (sub-pixel: a grab
+     * scales) drawn into plane kd's (dx, dy, w, h) as a 15-bit textured primitive of the PS1 draws a frame's pixels:
+     * texel 0 left out, semi-transparent (abr) where semi and the texel's bit 15 set, modulated by r, g, b (128 = as
+     * it is) unless raw */
+    void (*grab)(int ks, float sx0, float sy0, float sx1, float sy1, int kd, int dx, int dy, int w, int h, int semi,
+                 int abr, int raw, int r, int g, int b);
 } PsxWideOps;
 extern const PsxWideOps *psx_wide_ops;
 extern const PsxWideOps psx_wide_soft_ops; /* (the software renderer's: wide.c) */
