@@ -149,8 +149,8 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   An upright grab quad is now drawn clipped to the part of it whose texels lie in its frame (wide.c grab_clip):
   Doomsday's frames with a strip on the host 20 -> 8, the rest the zoom's own content (the PS1's ghosted panels,
   carried below). Left: in summons whose own scenery doesn't reach the 11 lines above and below the PS1's 218
-  (Atomos's backdrop, Doomsday's washes over black: a grey band), those lines show it. Decided 2026-12-14: battles keep
-  their full 240 lines (not letterboxed to 218 to hide it).
+  (Atomos's backdrop, Doomsday's washes over black: a grey band), those lines show it: a bug, being fixed. Decided
+  2026-12-14: battles keep their full 240 lines (not letterboxed to 218), and those lines are to be drawn right.
 - 2026-12-13: the encounter swirl (swirl_update, boosters.c's wrapper) copies the frame on screen into the next and
   turns it over the PS1's 320 columns; the copy carried the margins along unturned, the world map frozen beside it
   (and blocky sky from its blur). While it runs wide every plane's margins are black (psx_wide_margins_black): it ends
