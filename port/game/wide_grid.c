@@ -29,6 +29,7 @@ void o0b_btlfx_drawScreenGrid_game(u32 otz, s32 centerX, s32 centerY, s32 cellW,
 #define EXT_Y 12
 typedef struct { float s[8], d[8]; } Cell;
 typedef struct {
+    const u8 *lo, *hi; /* (its quads' packets: wide.c's grab_margins leaves them, psx_wide_grid_owns) */
     int n, src_x, src_y, semi, abr, r, g, b;
     Cell cell[CELLS];
 } Grid;
@@ -40,13 +41,23 @@ static long grid_frame[2];
 #define MARK_BASE ((u32 *)(PSX_PORT_PACKETS + 0x80))
 _Static_assert(0x80 + 2 * MARKERS * 4 <= PSX_PORT_PACKETS_SIZE, "markers");
 
+/* a packet of a grid carried on here (wide.c's grab_margins: not its own margins too) */
+int psx_wide_grid_owns(const void *packet) {
+    for (int b = 0; b < 2; b++)
+        for (int i = 0; i < grid_n[b]; i++)
+            if ((const u8 *)packet >= grids[b][i].lo && (const u8 *)packet < grids[b][i].hi) return 1;
+    return 0;
+}
+
 /* gpu.c's walk at a marker (field_bg.c's port_ot_marker): 1 if it was a grid's */
 int port_wide_grid_marker(unsigned int *m) {
     const uintptr_t i = (uintptr_t)((u32 *)m - MARK_BASE);
     if ((u32 *)m < MARK_BASE || i >= 2 * MARKERS) return 0;
     const Grid *gr = &grids[i / MARKERS][i % MARKERS];
+    static float sv[8 * CELLS], dv[8 * CELLS]; /* (all its cells at once: a run, a batch a pass) */
     for (int c = 0; c < gr->n; c++)
-        psx_wide_grab4_now(gr->src_x, gr->src_y, gr->cell[c].s, gr->cell[c].d, gr->semi, gr->abr, 0, gr->r, gr->g, gr->b);
+        for (int k = 0; k < 8; k++) sv[8 * c + k] = gr->cell[c].s[k], dv[8 * c + k] = gr->cell[c].d[k];
+    if (gr->n) psx_wide_grab4_now(gr->src_x, gr->src_y, sv, dv, gr->n, gr->semi, gr->abr, 0, gr->r, gr->g, gr->b);
     return 1;
 }
 
@@ -63,6 +74,7 @@ static void corner(float *s, float *d, int sx, int sy, int cx, int cy, void (*ve
 void o0b_btlfx_drawScreenGrid(u32 otz, s32 centerX, s32 centerY, s32 cellW, s32 cellH, s32 cols, s32 rows, s32 ofsX, s32 ofsY,
                               SVECTOR *rot, VECTOR *scale, CVECTOR *color, s32 abr, void (*vertexFn)(SVECTOR *)) {
     CVECTOR col = *color; /* (the game's call sets its code: the colour as it was) */
+    u8 *const prim0 = g_btlfxEnv->prim; /* (its packets: from here to where it leaves g_btlfxEnv->prim) */
     o0b_btlfx_drawScreenGrid_game(otz, centerX, centerY, cellW, cellH, cols, rows, ofsX, ofsY, rot, scale, color, abr, vertexFn);
     if (!psx_wide_on || otz >= OT_LEN || cellW <= 0 || cellH <= 0 || cols <= 0 || rows <= 0) return;
     const RECT *disp = &g_btlfxEnv->dispEnv->disp;
@@ -78,7 +90,7 @@ void o0b_btlfx_drawScreenGrid(u32 otz, s32 centerX, s32 centerY, s32 cellW, s32 
     if (grid_n[buf] >= MARKERS) return;
     Grid *gr = &grids[buf][grid_n[buf]];
     u32 *mark = MARK_BASE + buf * MARKERS + grid_n[buf]++;
-    gr->n = 0, gr->src_x = disp->x, gr->src_y = disp->y;
+    gr->n = 0, gr->lo = gr->hi = NULL, gr->src_x = disp->x, gr->src_y = disp->y;
     gr->semi = abr != BTLFX_ABR_OPAQUE, gr->abr = abr == BTLFX_ABR_OPAQUE ? 0 : abr;
     gr->r = col.r, gr->g = col.g, gr->b = col.b;
     /* (the lattice: the grid's lines, and beyond them the margins' (one cell each way)) */
@@ -115,6 +127,7 @@ void o0b_btlfx_drawScreenGrid(u32 otz, s32 centerX, s32 centerY, s32 cellW, s32 
     SetGeomOffset(ox, oy);
     psx_ot_marker_lo = (const unsigned char *)MARK_BASE;
     psx_ot_marker_hi = (const unsigned char *)(MARK_BASE + 2 * MARKERS);
+    gr->lo = prim0, gr->hi = g_btlfxEnv->prim; /* (its quads' own margins not drawn by wide.c's grab_margins too) */
     *mark = 0; /* (a packet of no words: the walk's marker) */
     addPrim(&g_btlfxEnv->ot[otz], mark);
 }

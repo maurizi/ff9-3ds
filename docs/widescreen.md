@@ -137,6 +137,13 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   but slanted, is not). The sweep: 9 -> 6 spells, all one frame: four the same background pillar at the frame's
   edge, Phoenix's sparkles, Atomos's own backdrop ending above the frame. Azahar: Phoenix's glow across the top
   screen. Left: a strip of stale pixels in a battle's bottom margin (11 lines) in some effects' frames.
+  Old 3DS, Phoenix's heaviest beats, ms: 2250 / 2335 / 2491 sharp, 2465 / 2624 / 2723 wide at first. The beat's log
+  now counts batches begun by kind and target: wide added 2 x 1440 page-pass batches a beat. A grid's cells are drawn
+  as one run (a batch per pass), the grab ops draw the right eye's plane only in 3D, and a grid wide_grid.c carries
+  on no longer has its upright quads carried on by grab_margins too (psx_wide_grid_owns: they had both, the glow
+  added twice): 1680 each. Then 2506 / 2531 / 2710. What is left is the picture: sharp, the spell already waits 674 ms
+  a beat for the GPU (fill-bound, its additive layers), 718 wide over a quarter more pixels, and its packets take 13%
+  longer (the ripple's bands 400 wide, the margins' strips).
 - 2026-12-13: the encounter swirl (swirl_update, boosters.c's wrapper) copies the frame on screen into the next and
   turns it over the PS1's 320 columns; the copy carried the margins along unturned, the world map frozen beside it
   (and blocky sky from its blur). While it runs wide every plane's margins are black (psx_wide_margins_black): it ends

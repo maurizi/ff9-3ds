@@ -31,10 +31,11 @@ void psx_wide_cmd(int which);
 /* an untextured primitive's vertices (plane coordinates) across the whole area: spread across the plane */
 void psx_wide_spread(int *x, int *y, int n);
 void psx_wide_margins_black(void);
-/* a quad drawn now (an ordering table's walk) into the plane of the frame being drawn: d its corners in that frame's
+int psx_wide_grid_owns(const void *packet); /* (wide_grid.c: a grid's packet, carried on there) */
+/* n quads (8 floats each in s and d) drawn now (an ordering table's walk) into the plane of the frame being drawn: d its corners in that frame's
  * coordinates, s its texels in the coordinates of the frame at VRAM (src_x, src_y) (past its edges: its plane's
  * margins; wide_grid.c) */
-void psx_wide_grab4_now(int src_x, int src_y, const float s[8], const float d[8], int semi, int abr, int raw, int r,
+void psx_wide_grab4_now(int src_x, int src_y, const float *s, const float *d, int n, int semi, int abr, int raw, int r,
                         int g, int b); /* (every plane's margins black: the encounter swirl) */
 /* (textured: an upright rectangle exactly the frame's width or height alone, stretched; not a frame's own pixels) */
 void psx_wide_spread_t(int *x, int *y, int n, int textured);
@@ -59,9 +60,9 @@ typedef struct {
      * it is) unless raw */
     void (*grab)(int ks, float sx0, float sy0, float sx1, float sy1, int kd, int dx, int dy, int w, int h, int semi,
                  int abr, int raw, int r, int g, int b);
-    /* (optional) the same for a quad of plane kd (d: corners x, y in the PS1's order, triangles 0-1-2, 1-3-2) from
-     * plane ks's texels at s (its corners' texel x, y; a screen grid's cells: wide_grid.c) */
-    void (*grab4)(int ks, const float s[8], int kd, const float d[8], int semi, int abr, int raw, int r, int g, int b);
+    /* (optional) the same for n quads of plane kd (d: 8 a quad, corners x, y in the PS1's order, triangles 0-1-2,
+     * 1-3-2) from plane ks's texels at s (8 a quad; a screen grid's cells, drawn together: wide_grid.c) */
+    void (*grab4)(int ks, const float *s, int kd, const float *d, int n, int semi, int abr, int raw, int r, int g, int b);
 } PsxWideOps;
 extern const PsxWideOps *psx_wide_ops;
 extern const PsxWideOps psx_wide_soft_ops; /* (the software renderer's: wide.c) */

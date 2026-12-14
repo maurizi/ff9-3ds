@@ -141,6 +141,7 @@ unsigned long long ctr_part_us[8];
 unsigned ctr_part_n[8];
 unsigned ctr_tex_why[7]; /* (blocks converted: new to the slot, texels and CLUT changed, texels, CLUT; and by depth: 4, 8, 15 bits) */
 unsigned ctr_batches; /* (batches submitted) */
+unsigned ctr_batch_kind[16], ctr_batch_target[8];
 unsigned ctr_tex_n[6]; /* (the heartbeat's: blocks converted; of them for the first time in their slot; pages given another
                         * slot: one of their own back, a free or new one, another page's; waits for the frame in flight) */
 unsigned long long plat_time_us(void);
@@ -1278,6 +1279,7 @@ PORT_HOT_PRIM static void add_batch(int kind, int abr, int eyes, const u16 sc[4]
         else ctr_batch_why[5]++;
     }
 #endif
+    ctr_batch_kind[kind & 15]++, ctr_batch_target[cur_target & 7]++; /* (the beat's log: new batches by kind, target) */
     if (nbatches == MAX_BATCHES) submit();
     Batch *b = &batches[nbatches++];
     b->kind = kind; b->abr = abr; b->eyes = eyes; b->tex = tex; b->target = (u8)cur_target; b->mask = (u8)cur_mask;
@@ -2118,7 +2120,7 @@ static void wide_grab(int ks, float sx0, float sy0, float sx1, float sy1, int kd
     const u32 bgr = (u32)b << 16 | (u32)g << 8 | (u32)r; /* (vcolor_scene's x 31/32: TEX_RGB, defined further on) */
     const u32 c = raw ? 0xFF808080u : 0xFF000000u | ((((bgr & 0xFF00FFu) * 31u) >> 5 & 0xFF00FFu) | (((bgr & 0x00FF00u) * 31u) >> 5 & 0x00FF00u));
     const float ox = (float)WIDE_PX(ks);
-    for (int eye = 0; eye < 2; eye++)
+    for (int eye = 0; eye < (stereo_on ? 2 : 1); eye++) /* (in 2D the right eye's plane isn't shown: drawn again next frame) */
         for (int p = 0; p < 2; p++) {
             Vtx *v = alloc_vtx(6);
             quad(v, dx, dy, dx + w, dy + h, sx0 + ox, sy0, sx1 + ox, sy1, c);
@@ -2129,7 +2131,8 @@ static void wide_grab(int ks, float sx0, float sy0, float sx1, float sy1, int kd
 }
 /* (a screen grid's cell past the frame, wide_grid.c: the same, a quad of any corners. Opaque too: both page passes
  * drawn as they are, texel 0 drawn black (the planes' alpha can't tell it from the rest)) */
-static void wide_grab4(int ks, const float sq[8], int kd, const float d[8], int semi, int abr, int raw, int r, int g, int b) {
+static void wide_grab4(int ks, const float *sq, int kd, const float *d, int n, int semi, int abr, int raw, int r, int g,
+                       int b) {
     if (!wide_rt[0] || ks == kd) return;
     static const u16 sc[4] = {0, 0, WIDE_W, WIDE_H};
     wide_source_drawn(5 + ks);
@@ -2141,13 +2144,15 @@ static void wide_grab4(int ks, const float sq[8], int kd, const float d[8], int 
     const u32 c = raw ? 0xFF808080u : 0xFF000000u | ((((bgr & 0xFF00FFu) * 31u) >> 5 & 0xFF00FFu) | (((bgr & 0x00FF00u) * 31u) >> 5 & 0x00FF00u));
     const float ox = (float)WIDE_PX(ks);
     static const int idx[6] = {0, 1, 2, 1, 3, 2};
-    for (int eye = 0; eye < 2; eye++)
-        for (int p = 0; p < 2; p++) {
-            Vtx *v = alloc_vtx(6);
-            for (int k = 0; k < 6; k++)
-                v[k] = (Vtx){d[2 * idx[k]], d[2 * idx[k] + 1], 0, sq[2 * idx[k]] + ox, sq[2 * idx[k] + 1], c, 0};
-            add_batch(p ? K_PAGE_SEMI : K_PAGE_OP, p && semi ? abr : NO_BLEND, 1 << eye, sc, &wide_tex[eye], v - vb, 6);
-        }
+    /* (the quads' vertices once, in a run: each pass and eye a batch over all of them) */
+    Vtx *v = alloc_vtx(6 * (unsigned)n);
+    for (int q = 0; q < n; q++)
+        for (int k = 0; k < 6; k++)
+            v[6 * q + k] = (Vtx){d[8 * q + 2 * idx[k]], d[8 * q + 2 * idx[k] + 1], 0, sq[8 * q + 2 * idx[k]] + ox,
+                                 sq[8 * q + 2 * idx[k] + 1], c, 0};
+    for (int eye = 0; eye < (stereo_on ? 2 : 1); eye++) /* (as wide_grab's) */
+        for (int p = 0; p < 2; p++)
+            add_batch(p ? K_PAGE_SEMI : K_PAGE_OP, p && semi ? abr : NO_BLEND, 1 << eye, sc, &wide_tex[eye], v - vb, 6 * (unsigned)n);
     cur_target = saved;
     cur_mask = saved_mask;
 }

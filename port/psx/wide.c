@@ -209,9 +209,13 @@ static void spread_direct(Gp0Vtx *t, const Gp0Vtx *v, int n, int textured) {
  * PS1's 320 columns of it; its plane has them all. A quad with an edge on the frame's edge is carried on into the
  * margins, sampling the source frame's plane at the quad's own scale (ops->grab): the parts of the quad, extended to
  * the plane's edges, outside the quad itself. */
+/* a packet whose margins wide_grid.c draws itself (a screen grid it carries on): grab_margins leaves it */
+__attribute__((weak)) int psx_wide_grid_owns(const void *packet) { (void)packet; return 0; }
 static void grab_margins(const Gp0Mode *m, const int x[4], const int y[4], const int u[4], const int v[4], int kd,
                          const int fa[4], const int pa[4], int r, int g, int b) {
     if (!psx_wide_ops || !psx_wide_ops->grab || !m->textured || m->depth != 2) return;
+    { extern const unsigned int *psx_gpu_packet;
+      if (psx_wide_grid_owns(psx_gpu_packet)) return; }
     int xa = x[0], xb = x[0], ya = y[0], yb = y[0];
     for (int i = 1; i < 4; i++) {
         if (x[i] < xa) xa = x[i];
@@ -466,7 +470,7 @@ void psx_wide_margins_black(void) {
 
 /* a quad into the plane of the frame being drawn (psx_wide.h): the walk's own drawing area's frame, the source the
  * frame at (src_x, src_y) */
-void psx_wide_grab4_now(int src_x, int src_y, const float s[8], const float d[8], int semi, int abr, int raw, int r,
+void psx_wide_grab4_now(int src_x, int src_y, const float *s, const float *d, int n, int semi, int abr, int raw, int r,
                         int g, int b) {
     if (!psx_wide_on || !psx_wide_ops || !psx_wide_ops->grab4) return;
     int x, y, w, h, ks = -1, kd = -1;
@@ -477,13 +481,14 @@ void psx_wide_grab4_now(int src_x, int src_y, const float s[8], const float d[8]
         if (src_x >= plane[k].x && src_x < plane[k].x + plane[k].w && src_y >= plane[k].y && src_y < plane[k].y + plane[k].h) ks = k;
     }
     if (kd < 0 || ks < 0 || ks == kd) return;
-    float q[8], t[8];
+    static float q[8 * 64], t[8 * 64];
+    if (n > 64) n = 64;
     const int top = (WIDE_H - plane[kd].h) / 2, stop = (WIDE_H - plane[ks].h) / 2;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 4 * n; i++) {
         q[2 * i] = d[2 * i] + WIDE_X, q[2 * i + 1] = d[2 * i + 1] + (float)top;
         t[2 * i] = s[2 * i] + WIDE_X, t[2 * i + 1] = s[2 * i + 1] + (float)stop;
     }
-    psx_wide_ops->grab4(ks, t, kd, q, semi, abr, raw, r, g, b);
+    psx_wide_ops->grab4(ks, t, kd, q, n, semi, abr, raw, r, g, b);
     plane[kd].drawn = tick;
 }
 
@@ -646,9 +651,12 @@ static void soft_tri(const unsigned short *src, unsigned short *dst, const float
             *p = (semi && (tx & 0x8000) ? soft_blend(*p, c, abr) : c) | (tx & 0x8000);
         }
 }
-static void soft_grab4(int ks, const float s[8], int kd, const float d[8], int semi, int abr, int raw, int r, int g, int b) {
+static void soft_grab4(int ks, const float *s, int kd, const float *d, int n, int semi, int abr, int raw, int r, int g,
+                       int b) {
     const int mod[3] = {r, g, b};
-    soft_tri(psx_wide_plane(ks), psx_wide_plane(kd), d, d + 2, d + 4, s, s + 2, s + 4, semi, abr, raw, mod);
-    soft_tri(psx_wide_plane(ks), psx_wide_plane(kd), d + 2, d + 6, d + 4, s + 2, s + 6, s + 4, semi, abr, raw, mod);
+    for (int i = 0; i < n; i++, s += 8, d += 8) {
+        soft_tri(psx_wide_plane(ks), psx_wide_plane(kd), d, d + 2, d + 4, s, s + 2, s + 4, semi, abr, raw, mod);
+        soft_tri(psx_wide_plane(ks), psx_wide_plane(kd), d + 2, d + 6, d + 4, s + 2, s + 6, s + 4, semi, abr, raw, mod);
+    }
 }
 const PsxWideOps psx_wide_soft_ops = {soft_fill, soft_copy, soft_load, 0, 0, soft_grab, soft_grab4};

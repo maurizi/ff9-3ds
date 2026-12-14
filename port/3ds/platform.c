@@ -303,6 +303,11 @@ void plat_wait_frame(void) {
                        ctr_tex_why[4] - w0[4], ctr_tex_why[5] - w0[5], ctr_tex_why[6] - w0[6], ctr_batches - b0, ctr_render_stats[1] - p0);
               for (int i = 0; i < 7; i++) w0[i] = ctr_tex_why[i];
               b0 = ctr_batches, p0 = ctr_render_stats[1]; }
+            { extern unsigned ctr_batch_kind[16], ctr_batch_target[8]; static unsigned k0[16], t0b[8];
+              char line[200]; int o = 0;
+              for (int i = 0; i < 16; i++) if (ctr_batch_kind[i] != k0[i]) o += snprintf(line + o, sizeof line - o, " k%d:%u", i, ctr_batch_kind[i] - k0[i]), k0[i] = ctr_batch_kind[i];
+              for (int i = 0; i < 8; i++) if (ctr_batch_target[i] != t0b[i]) o += snprintf(line + o, sizeof line - o, " t%d:%u", i, ctr_batch_target[i] - t0b[i]), t0b[i] = ctr_batch_target[i];
+              port_log("batches begun by kind, target:%s\n", line); }
             { extern unsigned ctr_wide_syncs[7]; static unsigned y0[7]; unsigned n = 0;
               for (int i = 0; i < 7; i++) n += ctr_wide_syncs[i] - y0[i];
               if (n) port_log("wide: the frame copied back for %u reads: readback %u, page %u, drawn page %u, copy %u, display %u, load %u, off %u\n", n,
