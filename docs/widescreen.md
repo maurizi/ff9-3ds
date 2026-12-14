@@ -175,6 +175,14 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   high-scoring frame looked at: none left but scenery ending (Ark's corridor) and the two below. Azahar (the 3DS's
   direct path), s191, Madeen, Doomsday, s046, Phoenix, Atomos: the same detector's frames all clean. Old 3DS,
   Phoenix's heaviest beats, ms: 2517 / 2431 / 2337 sharp, 2752 / 2531 / 2492 wide (as before these changes).
+  Console only (seen by the user on the Old 3DS, Azahar draws it): a black wedge in the battle arena's floor at the
+  screen's right edge. The planes share a 1024-wide render target (plane 1 at x 512), and the PICA200 doesn't clip
+  x and y: a ground triangle 123 pixels past plane 1's right edge (target x 1035) was dropped whole. The same
+  ground with the commit before this work: the same wedge (it predates these changes). A scene polygon with a corner
+  past target x +-1024 is now cut to its scissor in software (render.c clip_tris, perspective-correct with depth);
+  corners left of the target or below it are drawn by the GPU as they are, and the check comes after the scissor's
+  cull (checked first, it sent the summon's far-off polygons down the slow path: Phoenix 4-5% slower). Old 3DS:
+  the wedge gone in every captured frame; Phoenix's heaviest beats 2734-2766 / 2567-2631 / 2574-2593 ms.
   Open: Ark's Earth picture (s064, the planet shot) is 384 pixels wide and pans; at 400 one side shows 17-26
   columns of black. Its art ends there: covering them means zooming it or stretching its edge, not decided.
   Open: Phoenix's turned ring feedback (around frame 1860) leaves small dark wedges in the plane's outer corners,

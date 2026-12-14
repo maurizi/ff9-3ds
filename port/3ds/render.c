@@ -3872,6 +3872,77 @@ static void grow_ring(Vtx *t, int n, const int *r, float d) {
  * emit draw it there: the same vertices, passes, batches and depth values, without their general
  * cases. Each vertex is made once and written where the run keeps it (it went through make_vtx, a copy per triangle
  * and one into the run: on an Old 3DS, where this path is bound by its instructions, some 14 us a polygon) */
+/* The wide planes share a 1024x256 render target per eye, plane k at x WIDE_PX(k), and a scene's polygons reach far
+ * past a plane (a battle's ground: the GTE's +-1024). The PICA200 doesn't clip x and y: on the console a triangle with
+ * a corner past the target's right edge (plane 1's ground, 123 pixels past its 400: x 1035) was dropped whole, a
+ * black wedge in the arena's floor at the screen's right edge (Azahar clips it and draws it). Such a polygon is cut to
+ * its scissor rectangle here: its corners' attributes interpolated as the GPU does (perspective-correct where all
+ * three have the GTE's depth, else linearly). */
+static int off_target_xy(const int *x, const int *y, int n) {
+    const int tg = scene_target();
+    if (tg < 5) return 0;
+    /* (past x 1024 of the target, as that ground's corner: what was seen dropped. Not below it or left of it: corners
+     * there (a ceiling's, the mirror's own left of its frames) are drawn, and clipping them all cost a summon a fifth
+     * of its time on an Old 3DS) */
+    const int x0 = -1024 - WIDE_PX(tg - 5), x1 = 1024 - WIDE_PX(tg - 5);
+    (void)y;
+    for (int i = 0; i < n; i++)
+        if (x[i] < x0 || x[i] >= x1) return 1;
+    return 0;
+}
+static int off_target(const Vtx *t, unsigned n) {
+    int x[6], y[6];
+    if (n > 6) n = 6;
+    for (unsigned i = 0; i < n; i++) x[i] = (int)floorf(t[i].x), y[i] = (int)floorf(t[i].y);
+    return off_target_xy(x, y, (int)n);
+}
+static Vtx vtx_at(const Vtx *a, const Vtx *b, float s) {
+    Vtx o = *a;
+    float wa = 1 - s, wb = s;
+    o.x = a->x + (b->x - a->x) * s, o.y = a->y + (b->y - a->y) * s;
+    if (a->z > 0 && b->z > 0) { /* (perspective-correct: 1/Z linear on screen, the attributes over Z with it) */
+        const float iz = wa / a->z + wb / b->z;
+        o.z = 1 / iz, wa = wa / a->z * o.z, wb = wb / b->z * o.z;
+    } else if (a->z < 0 && b->z < 0) /* (a depth for the parallax alone: its 1/Z linear, the texture as drawn) */
+        o.z = -1 / (wa / -a->z + wb / -b->z);
+    else
+        o.z = a->z * wa + b->z * wb;
+    o.u = a->u * wa + b->u * wb, o.v = a->v * wa + b->v * wb;
+    u32 c = 0;
+    for (int k = 0; k < 32; k += 8) {
+        const float ch = (float)(a->rgba >> k & 0xFF) * wa + (float)(b->rgba >> k & 0xFF) * wb;
+        c |= (u32)clampi((int)(ch + 0.5f), 0, 255) << k;
+    }
+    o.rgba = c;
+    return o;
+}
+/* a convex polygon's part with its axis (0 x, 1 y) >= e (ge) or <= e */
+static int clip_vtx_side(const Vtx *in, int n, Vtx *out, int ax, float e, int ge) {
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        const Vtx *a = &in[i], *b = &in[(i + 1) % n];
+        const float da = (ax ? a->y : a->x) - e, db = (ax ? b->y : b->x) - e;
+        const int ia = ge ? da >= 0 : da <= 0, ib = ge ? db >= 0 : db <= 0;
+        if (ia) out[m++] = *a;
+        if (ia != ib) out[m++] = vtx_at(a, b, da / (da - db));
+    }
+    return m;
+}
+/* triangles in[n] (n a multiple of 3) cut to the scissor sc (a pixel beyond it each way): into out, up to 5 triangles
+ * for each; the count */
+static unsigned clip_tris(const Vtx *in, unsigned n, const u16 sc[4], Vtx *out) {
+    unsigned no = 0;
+    for (unsigned k = 0; k + 2 < n; k += 3) {
+        Vtx a[9], b[9];
+        int m = 3;
+        a[0] = in[k], a[1] = in[k + 1], a[2] = in[k + 2];
+        m = clip_vtx_side(a, m, b, 0, (float)sc[0] - 1, 1), m = clip_vtx_side(b, m, a, 0, (float)sc[2] + 1, 0);
+        m = clip_vtx_side(a, m, b, 1, (float)sc[1] - 1, 1), m = clip_vtx_side(b, m, a, 1, (float)sc[3] + 1, 0);
+        for (int j = 1; j + 1 < m; j++) out[no++] = a[0], out[no++] = a[j], out[no++] = a[j + 1];
+    }
+    return no;
+}
+
 static void r_poly_plain(const Gp0Mode *m, const Gp0Vtx *v, int n) {
     unsigned tflags = 0;
     C3D_Tex *tex = prim_texture(m, v, n, &tflags);
@@ -3917,6 +3988,7 @@ static void r_poly_plain(const Gp0Mode *m, const Gp0Vtx *v, int n) {
     if (!area_scissor(sc)) return;
     int bx0 = imax(x0, sc[0]), by0 = imax(y0, sc[1]), bx1 = imin(x1 + 1, sc[2]), by1 = imin(y1 + 1, sc[3]);
     if (bx0 >= bx1 || by0 >= by1) return;
+    const int cut = psx_wide_pass && off_target(t, (unsigned)n); /* (past the target's edge: clip_tris) */
     scene_draws(bx0, by0, bx1, by1);
     cur_target = scene_target();
     cur_mask = (gp0_state.set_mask ? MASK_SET : 0) | (gp0_state.check_mask ? MASK_CHECK : 0) |
@@ -3954,19 +4026,34 @@ static void r_poly_plain(const Gp0Mode *m, const Gp0Vtx *v, int n) {
                  * with the flat ones' colour all along: red wedges across the frame, the sweep's s046) */
                 if (run_n) run_flush();
                 cur_pcol = 1u << 24 | (u32)quarter << 25 | (u32)dith << 26 | c;
-                Vtx *o = alloc_vtx(nout);
-                for (unsigned k = 0; k < nout; k++) { Vtx q = t[idx[k]]; q.rgba = cp, q.d = dith ? DITHERED : 0, q.u += tdu[which[k]], q.v += tdv[which[k]]; o[k] = q; }
-                add_batch(passes[p], passes[p] == K_PAGE_OP ? NO_BLEND : abr, 3, sc, tex, o - vb, nout);
+                Vtx l[6], cl[30];
+                for (unsigned k = 0; k < nout; k++) { Vtx q = t[idx[k]]; q.rgba = cp, q.d = dith ? DITHERED : 0, q.u += tdu[which[k]], q.v += tdv[which[k]]; l[k] = q; }
+                const unsigned nl = cut ? clip_tris(l, nout, sc, cl) : nout;
+                if (!nl) continue;
+                Vtx *o = alloc_vtx(nl);
+                memcpy(o, cut ? cl : l, nl * sizeof *o);
+                add_batch(passes[p], passes[p] == K_PAGE_OP ? NO_BLEND : abr, 3, sc, tex, o - vb, nl);
             }
             cur_pcol = 0;
             return;
         }
     }
+    Vtx cl[30];
+    unsigned ncl = 0;
+    if (cut) {
+        Vtx l[6];
+        for (unsigned k = 0; k < nout; k++) { Vtx q = t[idx[k]]; q.d = 0, q.u += tdu[which[k]], q.v += tdv[which[k]]; l[k] = q; }
+        if (!(ncl = clip_tris(l, nout, sc, cl))) return;
+    }
     for (int p = 0; p < np; p++) {
         const int pabr = passes[p] == K_TEX_P1 || passes[p] == K_PAGE_OP ? NO_BLEND : abr;
         float d;
-        Vtx *o = run_slot(passes[p], pabr, sc, tex, nout, &d);
+        Vtx *o = run_slot(passes[p], pabr, sc, tex, cut ? ncl : nout, &d);
         d += (m->textured ? !m->raw : m->gouraud) ? DITHERED : 0;
+        if (cut) {
+            for (unsigned k = 0; k < ncl; k++) o[k] = cl[k], o[k].d = d;
+            continue;
+        }
         for (unsigned k = 0; k < nout; k++) { Vtx q = t[idx[k]]; q.d = d, q.u += tdu[which[k]], q.v += tdv[which[k]]; o[k] = q; }
     }
 }
@@ -4042,6 +4129,7 @@ HOT_DRAW static inline __attribute__((always_inline)) int poly_k(const unsigned 
     if (!c->sc_ok) return 1;
     int bx0 = imax(x0, sc[0]), by0 = imax(y0, sc[1]), bx1 = imin(x1 + 1, sc[2]), by1 = imin(y1 + 1, sc[3]);
     if (bx0 >= bx1 || by0 >= by1) return 1;
+    if (__builtin_expect(psx_wide_pass, 0) && other && off_target_xy(x, y, nv)) return 0; /* (r_poly's: clip_tris) */
     unsigned tflags = 0;
     C3D_Tex *tex = NULL;
     if (textured) {
@@ -4276,7 +4364,21 @@ static void r_poly(const Gp0Mode *m, const Gp0Vtx *v, int n) {
     }
 #endif
     emit_dithers = m->textured ? !m->raw : m->gouraud;
-    emit(m, out, nout, x0 - grown, y0 - grown, x1 + 1 + grown, y1 + 1 + grown, tex, tflags);
+    u16 csc[4];
+    if (psx_wide_pass && !ui_mode && !emit_routed(m) && off_target(out, nout) && area_scissor(csc)) {
+        Vtx cl[30]; /* (past the target's edge: clip_tris, in emit's pieces of at most two triangles) */
+        const unsigned nc = clip_tris(out, nout, csc, cl);
+        for (unsigned k = 0; k < nc; k += 6) {
+            const unsigned c = nc - k < 6 ? nc - k : 6;
+            float fx0 = cl[k].x, fx1 = cl[k].x, fy0 = cl[k].y, fy1 = cl[k].y;
+            for (unsigned i = 1; i < c; i++) {
+                fx0 = fminf(fx0, cl[k + i].x), fx1 = fmaxf(fx1, cl[k + i].x);
+                fy0 = fminf(fy0, cl[k + i].y), fy1 = fmaxf(fy1, cl[k + i].y);
+            }
+            emit(m, &cl[k], c, (int)floorf(fx0), (int)floorf(fy0), (int)floorf(fx1) + 1, (int)floorf(fy1) + 1, tex, tflags);
+        }
+    } else
+        emit(m, out, nout, x0 - grown, y0 - grown, x1 + 1 + grown, y1 + 1 + grown, tex, tflags);
     emit_dithers = 0;
 }
 
