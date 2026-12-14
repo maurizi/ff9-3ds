@@ -95,7 +95,15 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   its ultrawide-only ones left out. Keyed as Memoria keys them: field, story counter (h[0]), map index (h[1]), script
   (EvtObject.scriptIdx, its sid). The fixes are tested while wide only, from the setting itself (a field's setup
   runs before its first draw). Host, at Memoria's story values: 1811, 1816, 2105's starts and 1815's walk applied.
-  (A generic rule tried before this, holding and barring actors in a margin, is gone.) Its per-field widths need
+  (A generic rule tried before this, holding and barring actors in a margin, is gone.) Each entry was then tried at 400
+  columns with tools/wide_scenes.py (the host: sharp, wide, wide with the fixes off; each actor's frames where only
+  the wide view sees it, by script; a montage of the frames the fix changes): the side scenes in 1901 and 2173 start
+  with map index 1, field 1550's with -1 (story 5300-5500). Kept where the actor stands in these margins unfixed and the
+  fix takes it out (1816, 2105, 2173, 2211, 1815, 1861, 1550; field 2600's Dagger moved twice Memoria's distance, her
+  head still in view at its -1985); left out where it never does (1811, 1901) or where the fix walked the actor into
+  them (2651). Its 4:3 scenes: kept where actors stand in the margins (150, 352, 1602, 1807 at 8500, 2707) or the
+  background is a movie (254, 1554, 2007, 2905); the other nine seen fine at 400 and left out. The harness also found
+  every field's fade-out wipe torn when wide: fixed (below). Its per-field widths need
   nothing here: the mask covers what lies outside the background or the PS1's reach; its stretched layers' fields
   (312, 805, 1108, 1651, 1660, 2251, 2600-2607, 2651, 2660, 2851, 2922, 2923) look whole at 400 wide.
 - 2026-12-13: battle effects. The sweep's 156 spells played wide on the host (a dump every 20 frames, each scored for

@@ -114,6 +114,7 @@ static void layer_extent(const BgFile *h, const BgOverlay *o, int j) {
     ovl_ext_done[j] = 1;
 }
 
+static int shown_x0 = -WIDE_X, shown_x1 = SCREEN_W + WIDE_X; /* (the mask's this frame: the columns it leaves shown) */
 /* the margins outside the background, or outside what the PS1 could show, masked: black tiles at the front of the scene's OT (under the fade's, which
  * has its own), never inside the PS1's 320x224 (in PSX_PORT_PACKETS: the walk's links reach it) */
 typedef struct { u32 masks[2][4][4], bars[2][2][4]; } PortPackets; /* (and the walk-ins' bars, below) */
@@ -161,6 +162,7 @@ void port_field_wide_mask(void) {
     if (y0 > 0) y0 = 0;
     if (x1 < SCREEN_W) x1 = SCREEN_W;
     if (y1 < SCREEN_H) y1 = SCREEN_H;
+    shown_x0 = x0, shown_x1 = x1; /* (actor_log: what the margins show) */
     /* left, right (full height), top, bottom (between them) */
     const int r[4][4] = {{L, T, x0 - L, B - T}, {x1, T, R - x1, B - T}, {x0, T, x1 - x0, y0 - T}, {x0, y1, x1 - x0, B - y1}};
     u32 *ot = g_fieldBgCtx.ot[buf];
@@ -199,19 +201,20 @@ static int fixes_on(void) { return wide_now() && !nofix(); }
 static int field_id(void) { return g_gameState && g_gameState->gameData ? g_gameState->gameData->fieldId : -1; }
 
 static const s16 narrow_scenes[][3] = { /* field, map index, story counter (NarrowMapList.RestrictedWidthScenesList) */
-    {150, 325, ANY},    /* Zidane infiltrates Alexandria Castle: the "Alex" text */
-    {254, 26, ANY},     /* Evil Forest, its movie */
+    /* (where actors stand in these margins unfixed: tools/wide_scenes.py's counts) */
+    {150, 325, ANY},    /* Zidane infiltrates Alexandria Castle */
     {352, 3, ANY},      /* arrival at Dali: Vivi seen before he sleeps */
-    {615, 58, 3140},    /* Lindblum tower scene, part 2 */
-    {1554, ANY, 6300}, {1554, ANY, 6305}, /* roots, a movie */
     {1602, 16, ANY},    /* Madain Sari at night, Vivi, Zidane and Eiko eavesdropping */
-    {1652, ANY, 6700}, {1652, ANY, 6710}, /* Iifa's entrance */
-    {1807, ANY, 8500}, {1807, ANY, 8600}, /* Cid and the others arrive at Alexandria's attack */
-    {2007, ANY, 8340}, {2007, ANY, 8400}, /* Alexandria Castle changing, a movie */
-    {2404, 25, ANY},    /* Baku seen waiting on the docks too soon */
-    {2705, -1, ANY}, {2706, -1, ANY}, {2707, -1, ANY}, {2708, -1, ANY}, /* Pandemonium, "you're not alone" */
-    {2711, 0, ANY},     /* Pandemonium, people waiting in line after Kuja is defeated */
-    {2905, ANY, 11620}, /* Memoria's pink castle, a movie */
+    {1807, ANY, 8500},  /* Cid and the others arrive at Alexandria's attack */
+    {2707, -1, ANY},    /* Pandemonium, "you're not alone" */
+    /* (movie backgrounds, 320 wide: the scene round the movie too) */
+    {254, 26, ANY},     /* Evil Forest */
+    {1554, ANY, 6300}, {1554, ANY, 6305}, /* roots */
+    {2007, ANY, 8340}, {2007, ANY, 8400}, /* Alexandria Castle changing */
+    {2905, ANY, 11620}, /* Memoria's pink castle */
+    /* Memoria's others left out, seen fine at 400 (no actor in these margins, nothing else amiss): 615 (Lindblum
+     * tower), 1652 (Iifa's entrance; Memoria's trouble there was its own 3D offset), 1807 at 8600, 2404 (Baku on the
+     * docks), 2705, 2706, 2708, 2711 (Pandemonium) */
 };
 static int narrow_scene(void) {
     const int field = field_id(), idx = (s16)g_evtGlobalVars.h[1], ctr = STORY;
@@ -222,18 +225,18 @@ static int narrow_scene(void) {
     return 0;
 }
 
-/* start positions: field, story, script, x, z -> new x, z */
+/* start positions: field, story, script, x, z -> new x, z. Each tried at 400 columns (tools/wide_scenes.py: the actor's
+ * frames where only the wide view sees it, unfixed and fixed); Memoria's for fields 1811 (Vivi), 1901 (Gilgamesh) and
+ * 2651 (Mikoto) left out: there the actor never stands in these margins unfixed (in 2651 its new place walked it
+ * through the right one) */
 static const s16 start_fix[][7] = {
-    {1811, 7200, 13, 413, -17294, 300, -17894},   /* Vivi visible too soon */
     {1816, 7200, 18, -2390, 856, -2890, 856},     /* the dock: Beatrix visible too soon */
-    {1901, 7550, 2, 142, 2172, 400, 2172},        /* Eiko's ATE: Gilgamesh appears between two columns */
     {2105, 8800, 14, -831, 358, -1031, 158},      /* Baku and Marcus visible too soon */
     {2105, 8800, 25, -714, -190, -914, -390},
     {2173, 9050, 6, -1705, 177, -2700, 1400},     /* Quina ashore ATE: the guard seen too soon */
     {2211, 9200, 5, -465, -5796, -200, -5796},    /* Kuja's ATE: Zorn and Thorn */
     {2211, 9200, 6, -465, -5796, 0, -5796},
-    {2600, 10700, 8, 1173, -1685, 1173, -1985},   /* Dagger appears in frame */
-    {2651, 10890, 4, 1449, -6844, 1749, -7244},   /* Mikoto appears in frame */
+    {2600, 10700, 8, 1173, -1685, 1173, -2285},   /* Dagger appears in frame (Memoria -1985: her head still in view at 400) */
 };
 void port_wide_pos(const EvtObject *o, s32 *x, s32 *z) {
     if (!fixes_on() || !o) return; /* (not port_fldwide_x: a field's setup runs before its first draw) */
@@ -249,12 +252,11 @@ void port_wide_pos(const EvtObject *o, s32 *x, s32 *z) {
 }
 
 /* walk targets (op 0x23): field, story (ANY), script (ANY), x, z (ANY) -> new x, z; hide: past this x (0 none, the
- * sign the side) the actor is hidden (flags 0-5 = 14, as op 0x93 with 14) */
+ * sign the side) the actor is hidden (flags 0-5 = 14, as op 0x93 with 14). Memoria's for field 1901's ATE left out: at
+ * 400 its chase never reaches the margins */
 static const s16 walk_fix[][9] = {
     {1815, 7070, ANY, -2312, -245, -3000, -245, 0, 0}, /* Steiner visible on the dock */
     {1861, ANY, 24, 137, 420, -550, 800, 0, 0},        /* Eiko in the pub: not going far enough */
-    {1901, ANY, 2, 672, ANY, 1000, ANY, 890, 0},      /* Eiko's ATE: Quina chasing Gilgamesh not far enough */
-    {1901, ANY, 17, 672, ANY, 1000, ANY, 810, 0},
     {2173, 9050, 4, -2612, 1558, -3900, 2558, -3500, 0}, /* Quina ashore ATE: the guards not leaving the scene */
     {2173, 9050, 5, -2612, 1558, -3900, 2558, -3500, 0},
     {2173, 9050, 6, -2612, 1558, -3900, 2558, -3500, 0},
@@ -267,10 +269,14 @@ void port_wide_walk(EvtObject *o, s32 *x, s32 *z) {
         if (f[0] != field || (f[1] != ANY && f[1] != story) || (f[2] != ANY && f[2] != o->scriptIdx) || f[3] != *x ||
             (f[4] != ANY && f[4] != *z))
             continue;
-        static const void *logged_o;
-        static unsigned logged_i = ~0u;
-        if (logged_o != o || logged_i != i) /* (the op repeats each frame until there: logged once) */
-            port_log("wide: field %d, script %d walks to %d (was %d)\n", field, o->scriptIdx, f[5], f[3]), logged_o = o, logged_i = i;
+        static const void *logged[8]; /* (the op repeats each frame until there: logged once an actor) */
+        int seen = 0;
+        for (int k = 0; k < 8; k++) seen |= logged[k] == o;
+        if (!seen) {
+            for (int k = 7; k > 0; k--) logged[k] = logged[k - 1];
+            logged[0] = o;
+            port_log("wide: field %d, script %d walks to %d (was %d)\n", field, o->scriptIdx, f[5], f[3]);
+        }
         *x = f[5];
         if (f[6] != ANY) *z = f[6];
         if ((f[7] > 0 && o->pos.vx > f[7]) || (f[7] < 0 && o->pos.vx < f[7]))
@@ -316,9 +322,36 @@ static void bars_draw(void) {
         addPrim(ot, p);
     }
 }
+/* FF9_WIDE_ACTORLOG=1 (host, tools/wide_scenes.py): each field frame, every actor standing where only the wide view
+ * sees it (its feet projected as fld_drawModels projects them; a body some 16 wide each side, 80 tall) logged */
+static void actor_log(void) {
+    static int on = -1;
+    if (on < 0) { char *getenv(const char *); const char *e = getenv("FF9_WIDE_ACTORLOG"); on = e && *e == '1'; }
+    if (!on || (g_gameState->gameData->flags & GD_HIDE_MODELS)) return;
+    const MATRIX *m = &g_gameState->gameData->viewMatrix;
+    const BgCamera *cam = cam_ptr(g_fieldBgData, g_fieldBgState.cameraId);
+    for (EvtListNode *n = evt_getObjectList(); n; n = n->next) {
+        const EvtObject *a = n->obj;
+        if (a->kind != EVT_KIND_ACTOR || a->state != EVT_STATE_RUNNING || !(a->flags & EVT_OBJ_ENABLED)) continue;
+        const int64_t vx = a->pos.vx, vy = a->pos.vy, vz = a->pos.vz;
+        const int64_t X = ((m->m[0][0] * vx + m->m[0][1] * vy + m->m[0][2] * vz) >> 12) + m->t[0];
+        const int64_t Y = ((m->m[1][0] * vx + m->m[1][1] * vy + m->m[1][2] * vz) >> 12) + m->t[1];
+        const int64_t Z = ((m->m[2][0] * vx + m->m[2][1] * vy + m->m[2][2] * vz) >> 12) + m->t[2];
+        if (Z <= 0) continue;
+        const int64_t H = *g_fieldBgState.projDist;
+        const int sx = (s16)cam->centerX + g_fieldBgState.geomOffsetX + (int)(X * H / Z);
+        const int sy = (s16)cam->centerY + g_fieldBgState.geomOffsetY + (int)(Y * H / Z);
+        if (sy <= -WIDE_Y || sy - 80 >= SCREEN_H + WIDE_Y) continue;
+        const int side = sx + 16 < 0 && sx + 16 > -WIDE_X ? -1 : sx - 16 >= SCREEN_W && sx - 16 < SCREEN_W + WIDE_X ? 1 : 0;
+        if (side < 0 && (sx + 16 <= shown_x0 || bar_w[0] == WIDE_X)) continue; /* (under the mask or a scene's bar) */
+        if (side > 0 && (sx - 16 >= shown_x1 || bar_w[1] == WIDE_X)) continue;
+        if (side) port_log("wide-actor field %d sid %d uid %d side %d at %d,%d\n", field_id(), a->scriptIdx, a->uid, side, sx, sy);
+    }
+}
 /* each field frame, after the background is drawn (field_bg.c) */
 void port_field_wide_actors(void) {
     if (!port_fldwide_x || !g_fieldBgData) { bar_w[0] = bar_w[1] = 0; return; }
+    actor_log();
     const int on = !nofix() && narrow_scene();
     static int was;
     if (on != was) port_log("wide: field %d, scene %s 4:3\n", field_id(), on ? "seen" : "no longer"), was = on;

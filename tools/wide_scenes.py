@@ -19,23 +19,24 @@ OUT = os.path.join(ROOT, "build", "wide_scenes")
 HOST = os.path.join(ROOT, "build", "pc", "ff9ds")
 SWEEP = os.path.join(ROOT, "build", "sweep", "cfg", "fields")
 
-# (name, field, story or None (the sweep's), map index or None, what Memoria fixes there)
+# (name, field, story or None (the sweep's), map index or None, what Memoria fixes there). The map indexes that start
+# a scene were found by trying them: 1 the ATEs in 1901 and 2173, -1 field 1550's (its script tests it).
 CASES = [
     # start positions
     ("start_1811", 1811, 7200, None, "Vivi visible too soon"),
     ("start_1816", 1816, 7200, None, "the dock: Beatrix visible too soon"),
-    ("start_1901", 1901, 7550, None, "Eiko's ATE: Gilgamesh between two columns"),
+    ("start_1901", 1901, 7550, 1, "Eiko's ATE: Gilgamesh between two columns"),
     ("start_2105", 2105, 8800, None, "Baku and Marcus visible too soon"),
-    ("start_2173", 2173, 9050, None, "Quina ashore ATE: the guard seen too soon"),
+    ("start_2173", 2173, 9050, 1, "Quina ashore ATE: the guard seen too soon"),
     ("start_2211", 2211, 9200, None, "Kuja's ATE: Zorn and Thorn"),
     ("start_2600", 2600, 10700, None, "Dagger appears in frame"),
     ("start_2651", 2651, 10890, None, "Mikoto appears in frame"),
     # walk targets
     ("walk_1815", 1815, 7070, None, "Steiner visible on the dock"),
     ("walk_1861", 1861, None, None, "Eiko in the pub not going far enough"),
-    ("walk_1901", 1901, 7550, None, "Quina chasing Gilgamesh not far enough"),
-    ("walk_2173", 2173, 9050, None, "the guards not leaving the scene"),
-    ("walk_1550", 1550, None, None, "Quina runs to eat the Moogle"),
+    ("walk_1901", 1901, 7550, 1, "Quina chasing Gilgamesh not far enough"),
+    ("walk_2173", 2173, 9050, 1, "the guards not leaving the scene"),
+    ("walk_1550", 1550, 5500, -1, "Quina runs to eat the Moogle"),
     # camera bounds, flags
     ("bounds_2220", 2220, None, None, "Desert Palace: the hidden path seen too soon"),
     ("flags_103", 103, None, None, "the square's NPCs hidden off the PS1's screen"),
@@ -94,6 +95,7 @@ def run(case_dir, cfg, mode, frames):
     env = dict(os.environ, FF9_SET="sharp=1" if mode == "sharp" else "sharp=2")
     if mode == "nofix":
         env["FF9_WIDE_NOFIX"] = "1"
+    env["FF9_WIDE_ACTORLOG"] = "1"
     press = ",".join(f"CROSS@{f}+2" for f in range(700, frames, 60))
     with open(os.path.join(d, "log"), "w") as lg:
         subprocess.run(["timeout", "900", HOST, "--scenario", "s.cfg", "--frames", str(frames), "--press", press,
@@ -125,6 +127,15 @@ def case(c, frames):
     with ThreadPoolExecutor(3) as ex:
         dirs = dict(zip(modes, ex.map(lambda m: run(case_dir, cfg, m, frames), modes)))
     log = open(os.path.join(dirs["wide"], "log"), errors="replace").read()
+    def in_margin(mode):
+        """frames each script's actor stood where only the wide view sees it (the mask's black there not counted:
+        what the margins show, the run's frames)"""
+        t = open(os.path.join(dirs[mode], "log"), errors="replace").read()
+        c = {}
+        for m in re.finditer(r"^wide-actor field (\d+) sid (\d+) uid \d+ side (-?\d+)", t, re.M):
+            k = f"{m[1]}:{m[2]}"
+            c[k] = c.get(k, 0) + 1
+        return c
     applied = sorted(set(re.findall(r"^wide: field .*$", log, re.M)))
     ready = re.findall(r"scenario field ready: (\d+)", log)
     fatal = re.findall(r"^.*FATAL.*$", log, re.M)
@@ -151,6 +162,7 @@ def case(c, frames):
     for m in dirs.values():
         shutil.rmtree(os.path.join(m, "build", "frames"), ignore_errors=True)
     return {"name": name, "field": field, "what": what, "fields_entered": ready, "applied": applied,
+            "in_margin_wide": in_margin("wide"), "in_margin_nofix": in_margin("nofix"),
             "margin_frames_changed": len(changed), "frames": [p[1][6:12] for p in pick], "fatal": fatal[:1]}
 
 
