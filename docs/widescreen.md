@@ -125,6 +125,11 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   PS1's: the other frame's pages overlapped it, and the grab read a stale copy, in bands (Doomsday, wide only): now
   psx_wide_area. Old 3DS: the wide world map battle 2005 ms a beat; Doomsday's spell, short of full speed sharp too, at
   its heaviest beats 2251 / 2087 sharp and 2479 / 2194 / 2163 wide.
+  Left: Phoenix (a turning, zooming grab: its cells reach the margins on screen, but what they sample stops at the
+  source frame's edges) and Madeen (a grab of a copy moved to VRAM 512,256, not of a frame). Two tries at carrying
+  turned cells on (by their screen corners, then by their source columns, extrapolated along each row) made other
+  spells worse: Doomsday's zoom grid is turned a little, and in its feedback blur the extrapolation compounded frame
+  after frame (Doomsday 0 -> 6 seams, Ark 1 -> 12). Not kept.
 - 2026-12-13: the encounter swirl (swirl_update, boosters.c's wrapper) copies the frame on screen into the next and
   turns it over the PS1's 320 columns; the copy carried the margins along unturned, the world map frozen beside it
   (and blocky sky from its blur). While it runs wide every plane's margins are black (psx_wide_margins_black): it ends
