@@ -7,7 +7,8 @@
  * - the plain layers' tile cull (fldbg_drawOverlay: x -15..319, y -15..223): widened by config/patches.txt with
  *   port_fldwide_x/y;
  * - what lies past the background: the margins outside the visible layers' extent are masked black (actors walking
- *   past the background's edge stayed off the PS1's screen).
+ *   past the background's edge stayed off the PS1's screen), and outside a darkness layer's (every tile subtracting,
+ *   over the whole PS1 screen: field 50's before the candle).
  * With wide off the limits are put back as the game set them and nothing is added.
  */
 #include "psyq_port.h"
@@ -29,8 +30,9 @@ typedef struct { s16 ps1[4], adj[4], prev_ps1[4], prev_adj[4]; u8 known; } CamLi
 static CamLimits cams[CAMS];
 static int cam_count;
 static u32 loaded; /* (the background loaded: its place, field and layout) */
-/* per layer: its tiles' extent relative to the layer's position (computed once per background) */
-static struct { s16 x0, y0, x1, y1; } ovl_ext[OVLS];
+/* per layer: its tiles' extent relative to the layer's position, and whether every tile of it subtracts (a darkness
+ * over the scene: field 50's, before the candle) (computed once per background) */
+static struct { s16 x0, y0, x1, y1; u8 dark; } ovl_ext[OVLS];
 static u8 ovl_ext_done[OVLS];
 
 static int wide_now(void) {
@@ -111,6 +113,10 @@ static void layer_extent(const BgFile *h, const BgOverlay *o, int j) {
         if (y + 16 > y1) y1 = y + 16;
     }
     ovl_ext[j].x0 = x0, ovl_ext[j].y0 = y0, ovl_ext[j].x1 = x1, ovl_ext[j].y1 = y1;
+    const BgTile *t = (const BgTile *)((const u8 *)h + o->tileOffset);
+    int dark = o->tileCount >= 16;
+    for (int i = 0; i < o->tileCount && dark; ++i) dark = t[i].trans && t[i].abr == 2;
+    ovl_ext[j].dark = (u8)dark;
     ovl_ext_done[j] = 1;
 }
 
@@ -126,12 +132,23 @@ void port_field_wide_mask(void) {
     const BgOverlay *o = (const BgOverlay *)((const u8 *)h + h->overlayOffset);
     const int buf = *g_fieldBgCtx.bufIndex;
     int x0 = 0x7FFF, y0 = 0x7FFF, x1 = -0x8000, y1 = -0x8000;
+    int dx0 = -0x8000, dy0 = -0x8000, dx1 = 0x7FFF, dy1 = 0x7FFF; /* (a darkness layer's, over the PS1's screen) */
     for (int j = 0; j < h->overlayCount && j < OVLS; ++j) {
         if (!(o[j].flags & FLDBG_OVL_VISIBLE) || (o[j].flags & (FLDBG_OVL_LOOP | FLDBG_OVL_SKEW_LOOP | FLDBG_OVL_SCREEN)) ||
             o[j].cameraId != g_fieldBgState.cameraId || !o[j].tileCount)
             continue;
         layer_extent(h, &o[j], j);
         const int lx = (s16)o[j].screenX, ly = (s16)o[j].screenY; /* (fldbg_drawOverlay's x, y this frame) */
+        if (ovl_ext[j].dark && lx + ovl_ext[j].x0 <= 0 && ly + ovl_ext[j].y0 <= 0 && lx + ovl_ext[j].x1 >= SCREEN_W &&
+            ly + ovl_ext[j].y1 >= SCREEN_H) {
+            /* (a darkness the game moves with the light it leaves (field 50, Zidane before the candle), sized to
+             * cover the PS1's screen wherever it goes: wide, past its edge lay the room unlit. Its edge is dark: the
+             * margins past it masked as the rest) */
+            if (lx + ovl_ext[j].x0 > dx0) dx0 = lx + ovl_ext[j].x0;
+            if (ly + ovl_ext[j].y0 > dy0) dy0 = ly + ovl_ext[j].y0;
+            if (lx + ovl_ext[j].x1 < dx1) dx1 = lx + ovl_ext[j].x1;
+            if (ly + ovl_ext[j].y1 < dy1) dy1 = ly + ovl_ext[j].y1;
+        }
         if (lx + ovl_ext[j].x0 < x0) x0 = lx + ovl_ext[j].x0;
         if (ly + ovl_ext[j].y0 < y0) y0 = ly + ovl_ext[j].y0;
         if (lx + ovl_ext[j].x1 > x1) x1 = lx + ovl_ext[j].x1;
@@ -153,6 +170,10 @@ void port_field_wide_mask(void) {
             if (v[3] - sy + SCREEN_H < y1) y1 = v[3] - sy + SCREEN_H;
         }
     }
+    if (dx0 > x0) x0 = dx0;
+    if (dy0 > y0) y0 = dy0;
+    if (dx1 < x1) x1 = dx1;
+    if (dy1 < y1) y1 = dy1;
     const int L = -WIDE_X, T = -WIDE_Y, R = SCREEN_W + WIDE_X, B = SCREEN_H + WIDE_Y;
     if (x0 < L) x0 = L;
     if (y0 < T) y0 = T;

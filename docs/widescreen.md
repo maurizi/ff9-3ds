@@ -215,6 +215,17 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   Azahar, Old 3DS: both clean. 26 attacks never played (the encounter's enemy never acts with them:
   e0022_a00, e0067_a00/02, e0161_a00/02, e0174_a02, e0201_a00/01, e0244_a00, e0308_a00/02/03, e0525_a09/16,
   e0627_a00/03-08/10/12, e0920_a00/08/09): not seen wide.
+- 2026-12-14: the opening dark room (field 50, before the candle). Its darkness is a background layer drawn in
+  front of the scene, every tile subtracting, 480x320 with the lit hole, moved by the script with Zidane: it covers
+  the PS1's screen wherever he goes, but as the camera scrolled its edge came into the wide view (the right edge at
+  x 331, the top at -4) and the room showed unlit past it, a lit strip at the sides and top. A visible layer whose
+  every tile subtracts and which covers the PS1's whole screen this frame is now a limit of the margins' mask
+  (field_wide.c): past its edge the margins are black, as its own edge is. Of the sweep's 818 fields, the screen-
+  covering see-through layers (82 in 50 fields) were logged: all additive but this kind, the telescope's (field
+  606, a darkness with a round hole exactly the PS1's 320 columns: its margins black now, as the 4:3 view). The
+  additive ones end where the margins' mask does (the PS1's reach) or past the view. Host (the candle scenario and
+  the real New Game path, Zidane walked into every corner: no frame with a lit edge but his own light at the
+  bottom) and Azahar; the lit room after the candle unchanged. Old 3DS not run (the console was in use).
 - 2026-12-13: the encounter swirl (swirl_update, boosters.c's wrapper) copies the frame on screen into the next and
   turns it over the PS1's 320 columns; the copy carried the margins along unturned, the world map frozen beside it
   (and blocky sky from its blur). While it runs wide every plane's margins are black (psx_wide_margins_black): it ends
