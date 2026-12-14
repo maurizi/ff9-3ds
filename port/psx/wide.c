@@ -267,12 +267,74 @@ static void direct_areas(int fa[4], int pa[4]) {
     pa[0] = gp0_state.area_x0, pa[1] = gp0_state.area_y0, pa[2] = gp0_state.area_x1 + 1, pa[3] = gp0_state.area_y1 + 1;
 }
 
+
+/* A grab's quad drawn wide (an upright 15-bit quad sampling a frame): the rectangle of it whose texels lie in that
+ * frame, in the coordinates its corners are in. Zoomed out, a grab's quads reach past the frame, and their parts
+ * there sample VRAM past it: below a battle's 218 lines, rows that aren't the picture (a strip of junk along the
+ * bottom margin, Doomsday's blur). The PS1's drawing area cut them; wide, the area is the plane's. 0: not such a
+ * quad. */
+static int grab_clip(const Gp0Mode *m, const Gp0Vtx *v, int n, int c[4]) {
+    if (n != 4 || !m->textured || m->depth != 2) return 0;
+    int xa = v[0].x, xb = v[0].x, ya = v[0].y, yb = v[0].y, u0 = v[0].u, v0 = v[0].v;
+    for (int i = 1; i < 4; i++) {
+        if (v[i].x < xa) xa = v[i].x;
+        if (v[i].x > xb) xb = v[i].x;
+        if (v[i].y < ya) ya = v[i].y;
+        if (v[i].y > yb) yb = v[i].y;
+        if (v[i].u < u0) u0 = v[i].u;
+        if (v[i].v < v0) v0 = v[i].v;
+    }
+    if (xa == xb || ya == yb) return 0;
+    int ua = -1, ub = -1, va = -1, vb = -1;
+    for (int i = 0; i < 4; i++) {
+        if ((v[i].x != xa && v[i].x != xb) || (v[i].y != ya && v[i].y != yb)) return 0;
+        if (v[i].x == xa) ua = v[i].u; else ub = v[i].u;
+        if (v[i].y == ya) va = v[i].v; else vb = v[i].v;
+    }
+    const int X = m->tx + u0, Y = m->ty + v0;
+    int k = 0;
+    for (; k < WIDE_PLANES; k++)
+        if (plane[k].used && X >= plane[k].x && X < plane[k].x + plane[k].w && Y >= plane[k].y && Y < plane[k].y + plane[k].h) break;
+    if (k == WIDE_PLANES) return 0;
+    /* (the frame's texels in the quad's: x where u (from ua at xa to ub at xb) is in the frame's columns, y likewise) */
+    const float fu0 = (float)(plane[k].x - m->tx), fu1 = (float)(plane[k].x + plane[k].w - m->tx);
+    const float fv0 = (float)(plane[k].y - m->ty), fv1 = (float)(plane[k].y + plane[k].h - m->ty);
+    float lo[2] = {(float)xa, (float)ya}, hi[2] = {(float)xb + 1, (float)yb + 1};
+    const float a0[2] = {(float)ua, (float)va}, a1[2] = {(float)ub, (float)vb}, f0[2] = {fu0, fv0}, f1[2] = {fu1, fv1};
+    const float p0[2] = {(float)xa, (float)ya}, p1[2] = {(float)xb, (float)yb};
+    for (int ax = 0; ax < 2; ax++) {
+        if (a1[ax] == a0[ax]) continue;
+        const float t0 = (f0[ax] - a0[ax]) / (a1[ax] - a0[ax]), t1 = (f1[ax] - a0[ax]) / (a1[ax] - a0[ax]);
+        const float e0 = p0[ax] + (p1[ax] - p0[ax]) * (t0 < t1 ? t0 : t1), e1 = p0[ax] + (p1[ax] - p0[ax]) * (t0 < t1 ? t1 : t0);
+        if (e0 > lo[ax]) lo[ax] = e0;
+        if (e1 < hi[ax]) hi[ax] = e1;
+    }
+    c[0] = (int)lo[0], c[1] = (int)lo[1], c[2] = (int)hi[0] - 1, c[3] = (int)hi[1] - 1; /* (inclusive, as an area) */
+    return 1;
+}
+/* the drawing area narrowed to c (inclusive) for a primitive, and back */
+static Gp0State clip_saved;
+static int clip_begin(const int c[4]) {
+    clip_saved = gp0_state;
+    if (c[0] > gp0_state.area_x0) gp0_state.area_x0 = c[0];
+    if (c[1] > gp0_state.area_y0) gp0_state.area_y0 = c[1];
+    if (c[2] < gp0_state.area_x1) gp0_state.area_x1 = c[2];
+    if (c[3] < gp0_state.area_y1) gp0_state.area_y1 = c[3];
+    return gp0_state.area_x0 <= gp0_state.area_x1 && gp0_state.area_y0 <= gp0_state.area_y1;
+}
+static void clip_end(void) { gp0_state = clip_saved; }
+
 /* (direct: the vertices are the plane's already; an untextured one across the area spread) */
 static void w_poly(const Gp0Mode *m, const Gp0Vtx *v, int n) {
     if (psx_wide_direct) {
         Gp0Vtx t[4];
         if (psx_wide_pass && n <= 4 && (!m->textured || (n == 4 && m->depth != 2))) spread_direct(t, v, n, m->textured), v = t;
-        inner->poly(m, v, n);
+        int c[4];
+        if (psx_wide_pass && grab_clip(m, v, n, c)) { /* (a grab's quad: its parts sampling past its frame cut) */
+            if (clip_begin(c)) inner->poly(m, v, n);
+            clip_end();
+        } else
+            inner->poly(m, v, n);
         if (psx_wide_pass && n == 4 && m->textured && m->depth == 2) {
             int fa[4], pa[4];
             direct_areas(fa, pa);
@@ -287,7 +349,12 @@ static void w_poly(const Gp0Mode *m, const Gp0Vtx *v, int n) {
     for (int i = 0; i < n; i++) t[i] = v[i], t[i].x += cache.dx, t[i].y += cache.dy;
     pass_begin(k);
     spread(t, n, m);
-    inner->poly(m, t, n);
+    int c[4];
+    if (grab_clip(m, t, n, c)) { /* (a grab's quad: its parts sampling past its frame cut) */
+        if (clip_begin(c)) inner->poly(m, t, n);
+        clip_end();
+    } else
+        inner->poly(m, t, n);
     pass_end();
     if (n == 4 && m->textured && m->depth == 2) {
         const Gp0State *st = &saved_state;

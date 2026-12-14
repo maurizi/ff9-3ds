@@ -144,6 +144,12 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   added twice): 1680 each. Then 2506 / 2531 / 2710. What is left is the picture: sharp, the spell already waits 674 ms
   a beat for the GPU (fill-bound, its additive layers), 718 wide over a quarter more pixels, and its packets take 13%
   longer (the ripple's bands 400 wide, the margins' strips).
+  The bottom margin's strip: zoomed out, a grab's quads reach past the frame, and their parts there sample VRAM past
+  it (below a battle's 218 lines, rows that aren't the picture): the PS1's drawing area cut them, the plane's doesn't.
+  An upright grab quad is now drawn clipped to the part of it whose texels lie in its frame (wide.c grab_clip):
+  Doomsday's frames with a strip on the host 20 -> 8, the rest the zoom's own content (the PS1's ghosted panels,
+  carried below). Left: in summons whose own scenery doesn't reach the 11 lines above and below the PS1's 218
+  (Atomos's backdrop, Doomsday's washes over black: a grey band), those lines show it.
 - 2026-12-13: the encounter swirl (swirl_update, boosters.c's wrapper) copies the frame on screen into the next and
   turns it over the PS1's 320 columns; the copy carried the margins along unturned, the world map frozen beside it
   (and blocky sky from its blur). While it runs wide every plane's margins are black (psx_wide_margins_black): it ends
