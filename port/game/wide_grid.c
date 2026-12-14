@@ -32,8 +32,9 @@ void o0b_btlfx_drawScreenGrid_game(u32 otz, s32 centerX, s32 centerY, s32 cellW,
 typedef struct { float s[8], d[8]; } Cell;
 typedef struct {
     const u8 *lo, *hi; /* (its quads' packets: wide.c's grab_margins leaves them, psx_wide_grid_owns) */
-    int n, src_x, src_y, semi, abr, r, g, b;
+    int n, src_x, src_y, semi, abr, r, g, b, gouraud;
     Cell cell[CELLS];
+    unsigned char rgb[CELLS][12]; /* (gouraud: each corner's colour, the radial glow's) */
 } Grid;
 static Grid grids[2][MARKERS];
 static int grid_n[2];
@@ -59,7 +60,8 @@ int port_wide_grid_marker(unsigned int *m) {
     static float sv[8 * CELLS], dv[8 * CELLS]; /* (all its cells at once: a run, a batch a pass) */
     for (int c = 0; c < gr->n; c++)
         for (int k = 0; k < 8; k++) sv[8 * c + k] = gr->cell[c].s[k], dv[8 * c + k] = gr->cell[c].d[k];
-    if (gr->n) psx_wide_grab4_now(gr->src_x, gr->src_y, sv, dv, gr->n, gr->semi, gr->abr, 0, gr->r, gr->g, gr->b);
+    if (gr->n && gr->gouraud) psx_wide_grab4g_now(gr->src_x, gr->src_y, sv, dv, gr->n, gr->semi, gr->abr, 0, gr->rgb[0]);
+    else if (gr->n) psx_wide_grab4_now(gr->src_x, gr->src_y, sv, dv, gr->n, gr->semi, gr->abr, 0, gr->r, gr->g, gr->b);
     return 1;
 }
 
@@ -92,7 +94,7 @@ void o0b_btlfx_drawScreenGrid(u32 otz, s32 centerX, s32 centerY, s32 cellW, s32 
     if (grid_n[buf] >= MARKERS) return;
     Grid *gr = &grids[buf][grid_n[buf]];
     u32 *mark = MARK_BASE + buf * MARKERS + grid_n[buf]++;
-    gr->n = 0, gr->lo = gr->hi = NULL, gr->src_x = disp->x, gr->src_y = disp->y;
+    gr->n = 0, gr->lo = gr->hi = NULL, gr->src_x = disp->x, gr->src_y = disp->y, gr->gouraud = 0;
     gr->semi = abr != BTLFX_ABR_OPAQUE, gr->abr = abr == BTLFX_ABR_OPAQUE ? 0 : abr;
     gr->r = col.r, gr->g = col.g, gr->b = col.b;
     /* (the lattice: the grid's lines, and beyond them the margins' (one cell each way)) */
@@ -156,4 +158,70 @@ void port_wide_ark_earth(s32 ot, s32 x, s32 y, s32 w, s32 h, s32 c, s32 tpage, s
             *xy[i][1] = (s16)(PY + (dy >= 0 ? dy + 500 : dy - 500) / 1000);
         }
     }
+}
+
+/* Phoenix's glow (fx_0d3's fxm_drawRadialScreenGrid, config/patches.txt): a fan of 15-bit quads copying the shown
+ * frame back onto itself, added, round a centre in rings (gouraud, fading to the outermost), its corners waved by the
+ * effect's vertex function, each texel the corner's own place before the wave. Its texels are kept to the PS1's
+ * frame (columns 0-319, rows 0-239): wide, the rings reaching into the margins stretched the frame's edge column
+ * across them (straight edges where a quad's clamp began), and read the rows below the battle's 218, not picture (a
+ * darker patch, a seam along a ring, in the bottom corners). While wide the same quads are drawn here, from the
+ * shown frame's plane (its texels as the game takes them, the plane's margins where they lie past the frame, kept
+ * to the plane), at the game's entry in the ordering table (a marker, as the screen grids'). Wide off: the game's. */
+s32 math_cos(s32);
+s32 math_sin(s32);
+s32 o0b_btlfx_lerpRatio(s32, s32, s32, s32);
+void port_wide_radial_grid(u32 ot, s32 x, s32 y, s32 segs, s32 rings, s32 dr, s32 from, s32 to, RECT *src,
+                           void (*fn)(s32, s32, s32, s32, DVECTOR *)) {
+    (void)src; /* (Phoenix's: none, the shown frame) */
+    if (ot >= OT_LEN || segs <= 0 || segs > 16 || rings <= 0 || segs * rings > CELLS) return;
+    const RECT *disp = &g_btlfxEnv->dispEnv->disp;
+    const int buf = g_gameState->gameData->drawBuf & 1;
+    long VSync(long);
+    if (grid_frame[buf] != VSync(-1)) grid_frame[buf] = VSync(-1), grid_n[buf] = 0;
+    if (grid_n[buf] >= MARKERS) return;
+    Grid *gr = &grids[buf][grid_n[buf]];
+    u32 *mark = MARK_BASE + buf * MARKERS + grid_n[buf]++;
+    gr->n = 0, gr->lo = gr->hi = NULL, gr->src_x = disp->x, gr->src_y = disp->y, gr->gouraud = 1;
+    gr->semi = 1, gr->abr = BTLFX_ABR_ADD, gr->r = gr->g = gr->b = 128;
+    const float lx = -(float)EXT_X, hx = (float)(disp->w + EXT_X), my = (float)((240 - disp->h) / 2);
+    const float ly = -my, hy = (float)disp->h + my;
+    DVECTOR pos[17], uv[17]; /* (the ring before's corners, as the game's pts: placed and waved, and texels) */
+    for (int i = 0; i <= segs; i++) pos[i].vx = pos[i].vy = 0, uv[i].vx = (s16)x, uv[i].vy = (s16)y;
+    const s32 step = 0x1000 / segs;
+    s32 radius = 0;
+    for (int j = 1; j <= rings; j++) {
+        const s32 in = o0b_btlfx_lerpRatio(from, to, j - 1, rings), out = o0b_btlfx_lerpRatio(from, to, j, rings);
+        radius += dr;
+        DVECTOR inPrev = {0, 0}, outPrev = {0, 0}, inUvPrev = {0, 0}, outUvPrev = {0, 0};
+        s32 ang = 0;
+        for (int i = 0; i <= segs; i++, ang += step) {
+            DVECTOR inPos = pos[i], inUv = uv[i], outPos, outUv;
+            if (i < segs) {
+                outPos.vx = (s16)((math_cos(ang) * radius) >> 12), outPos.vy = (s16)((math_sin(ang) * radius) >> 12);
+                outUv.vx = (s16)(outPos.vx + x), outUv.vy = (s16)(outPos.vy + y);
+            } else outPos = pos[0], outUv = uv[0];
+            uv[i] = outUv;
+            if (i < segs && fn) fn(radius, j, ang, i, &outPos);
+            pos[i] = outPos;
+            inPos.vx += x, inPos.vy += y, outPos.vx += x, outPos.vy += y;
+            if (i) {
+                Cell *c = &gr->cell[gr->n];
+                unsigned char *rgb = gr->rgb[gr->n++];
+                const DVECTOR *pv[4] = {&inPos, &outPos, &inPrev, &outPrev}, *tv[4] = {&inUv, &outUv, &inUvPrev, &outUvPrev};
+                const s32 lv[4] = {in, out, in, out};
+                for (int h = 0; h < 4; h++) {
+                    float u = tv[h]->vx, v = tv[h]->vy;
+                    c->s[2 * h] = u < lx ? lx : u > hx ? hx : u, c->s[2 * h + 1] = v < ly ? ly : v > hy ? hy : v;
+                    c->d[2 * h] = pv[h]->vx, c->d[2 * h + 1] = pv[h]->vy;
+                    rgb[3 * h] = rgb[3 * h + 1] = rgb[3 * h + 2] = (unsigned char)lv[h];
+                }
+            }
+            inPrev = inPos, outPrev = outPos, inUvPrev = inUv, outUvPrev = outUv;
+        }
+    }
+    psx_ot_marker_lo = (const unsigned char *)MARK_BASE;
+    psx_ot_marker_hi = (const unsigned char *)(MARK_BASE + 2 * MARKERS);
+    *mark = 0;
+    addPrim(&g_btlfxEnv->ot[ot], mark);
 }

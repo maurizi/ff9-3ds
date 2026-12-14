@@ -2129,10 +2129,15 @@ static void wide_grab(int ks, float sx0, float sy0, float sx1, float sy1, int kd
     cur_target = saved;
     cur_mask = saved_mask;
 }
+/* (a corner's colour as wide_grab's: rgb's r, g, b) */
+static u32 tex_rgb(const unsigned char *rgb, int raw) {
+    const u32 bgr = (u32)rgb[2] << 16 | (u32)rgb[1] << 8 | rgb[0];
+    return raw ? 0xFF808080u : 0xFF000000u | ((((bgr & 0xFF00FFu) * 31u) >> 5 & 0xFF00FFu) | (((bgr & 0x00FF00u) * 31u) >> 5 & 0x00FF00u));
+}
 /* (a screen grid's cell past the frame, wide_grid.c: the same, a quad of any corners. Opaque too: both page passes
  * drawn as they are, texel 0 drawn black (the planes' alpha can't tell it from the rest)) */
 static void wide_grab4(int ks, const float *sq, int kd, const float *d, int n, int semi, int abr, int raw, int r, int g,
-                       int b) {
+                       int b, const unsigned char *rgb) {
     if (!wide_rt[0] || ks == kd) return;
     static const u16 sc[4] = {0, 0, WIDE_W, WIDE_H};
     wide_source_drawn(5 + ks);
@@ -2149,7 +2154,7 @@ static void wide_grab4(int ks, const float *sq, int kd, const float *d, int n, i
     for (int q = 0; q < n; q++)
         for (int k = 0; k < 6; k++)
             v[6 * q + k] = (Vtx){d[8 * q + 2 * idx[k]], d[8 * q + 2 * idx[k] + 1], 0, sq[8 * q + 2 * idx[k]] + ox,
-                                 sq[8 * q + 2 * idx[k] + 1], c, 0};
+                                 sq[8 * q + 2 * idx[k] + 1], rgb ? tex_rgb(rgb + 12 * q + 3 * idx[k], raw) : c, 0};
     for (int eye = 0; eye < (stereo_on ? 2 : 1); eye++) /* (as wide_grab's) */
         for (int p = 0; p < 2; p++)
             add_batch(p ? K_PAGE_SEMI : K_PAGE_OP, p && semi ? abr : NO_BLEND, 1 << eye, sc, &wide_tex[eye], v - vb, 6 * (unsigned)n);

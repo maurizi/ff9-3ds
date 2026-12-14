@@ -401,7 +401,7 @@ static void grab_rest(const Gp0Mode *m, int kd, int r, int g, int b) {
         }
     }
     if (!q) return;
-    psx_wide_ops->grab4(rest.k, S, kd, D, q, m->semi, m->abr, m->raw, r, g, b);
+    psx_wide_ops->grab4(rest.k, S, kd, D, q, m->semi, m->abr, m->raw, r, g, b, NULL);
     plane[kd].drawn = tick;
 }
 /* a grab's polygon wholly outside the PS1's drawing area fa (ends exclusive): the PS1 drew none of it, and the
@@ -705,8 +705,8 @@ void psx_wide_margins_black(void) {
 
 /* a quad into the plane of the frame being drawn (psx_wide.h): the walk's own drawing area's frame, the source the
  * frame at (src_x, src_y) */
-void psx_wide_grab4_now(int src_x, int src_y, const float *s, const float *d, int n, int semi, int abr, int raw, int r,
-                        int g, int b) {
+static void grab4_now(int src_x, int src_y, const float *s, const float *d, int n, int semi, int abr, int raw, int r, int g,
+                      int b, const unsigned char *rgb) {
     if (!psx_wide_on || !psx_wide_ops || !psx_wide_ops->grab4) return;
     int x, y, w, h, ks = -1, kd = -1;
     psx_gpu_draw_area(&x, &y, &w, &h);
@@ -723,8 +723,17 @@ void psx_wide_grab4_now(int src_x, int src_y, const float *s, const float *d, in
         q[2 * i] = d[2 * i] + WIDE_X, q[2 * i + 1] = d[2 * i + 1] + (float)top;
         t[2 * i] = s[2 * i] + WIDE_X, t[2 * i + 1] = s[2 * i + 1] + (float)stop;
     }
-    psx_wide_ops->grab4(ks, t, kd, q, n, semi, abr, raw, r, g, b);
+    psx_wide_ops->grab4(ks, t, kd, q, n, semi, abr, raw, r, g, b, rgb);
     plane[kd].drawn = tick;
+}
+
+void psx_wide_grab4_now(int src_x, int src_y, const float *s, const float *d, int n, int semi, int abr, int raw, int r,
+                        int g, int b) {
+    grab4_now(src_x, src_y, s, d, n, semi, abr, raw, r, g, b, NULL);
+}
+void psx_wide_grab4g_now(int src_x, int src_y, const float *s, const float *d, int n, int semi, int abr, int raw,
+                         const unsigned char *rgb) {
+    grab4_now(src_x, src_y, s, d, n, semi, abr, raw, 128, 128, 128, rgb);
 }
 
 /* ---- VRAM written outside the decoder ----------------------------------------------------------------------- */
@@ -845,9 +854,21 @@ static void soft_grab(int ks, float sx0, float sy0, float sx1, float sy1, int kd
         }
     }
 }
+/* a pixel centre inside a triangle, those on an edge to one of the two triangles sharing it (the top-left rule: a
+ * grab's quads added, a seam drawn twice is a bright line) */
+static float tri_e(const float *a, const float *b, float x, float y) { return (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]); }
+static int tri_in(const float *d0, const float *d1, const float *d2, float den, float x, float y) {
+    const float *e[3][2] = {{d1, d2}, {d2, d0}, {d0, d1}};
+    for (int i = 0; i < 3; i++) {
+        const float *a = den > 0 ? e[i][0] : e[i][1], *b = den > 0 ? e[i][1] : e[i][0];
+        const float w = tri_e(a, b, x, y);
+        if (w < 0 || (w == 0 && !(b[1] - a[1] < 0 || (b[1] == a[1] && b[0] - a[0] > 0)))) return 0;
+    }
+    return 1;
+}
 /* a textured triangle into plane kd from plane ks (affine, the pixel centres; a 15-bit texel as soft_grab's) */
 static void soft_tri(const unsigned short *src, unsigned short *dst, const float *d0, const float *d1, const float *d2,
-                     const float *s0, const float *s1, const float *s2, int semi, int abr, int raw, const int mod[3]) {
+                     const float *s0, const float *s1, const float *s2, int semi, int abr, int raw, const int mod[3][3]) {
     const float den = (d1[0] - d0[0]) * (d2[1] - d0[1]) - (d2[0] - d0[0]) * (d1[1] - d0[1]);
     if (den == 0) return;
     float fx0 = d0[0], fx1 = d0[0], fy0 = d0[1], fy1 = d0[1];
@@ -868,7 +889,7 @@ static void soft_tri(const unsigned short *src, unsigned short *dst, const float
             const float fx = (float)x + 0.5f, fy = (float)y + 0.5f;
             const float b1 = ((fx - d0[0]) * (d2[1] - d0[1]) - (d2[0] - d0[0]) * (fy - d0[1])) / den;
             const float b2 = ((d1[0] - d0[0]) * (fy - d0[1]) - (fx - d0[0]) * (d1[1] - d0[1])) / den;
-            if (b1 < 0 || b2 < 0 || b1 + b2 > 1) continue;
+            if (!tri_in(d0, d1, d2, den, fx, fy)) continue;
             const float b0 = 1 - b1 - b2;
             const int sx = (int)(b0 * s0[0] + b1 * s1[0] + b2 * s2[0]), sy = (int)(b0 * s0[1] + b1 * s1[1] + b2 * s2[1]);
             if (sx < 0 || sx >= WIDE_W || sy < 0 || sy >= WIDE_H) continue;
@@ -878,7 +899,8 @@ static void soft_tri(const unsigned short *src, unsigned short *dst, const float
             if (!raw) {
                 int o = 0;
                 for (int k = 0; k < 3; k++) {
-                    const int vv = ((c >> (5 * k)) & 31) * mod[k] / 128;
+                    const int mk = (int)(b0 * (float)mod[0][k] + b1 * (float)mod[1][k] + b2 * (float)mod[2][k] + 0.5f);
+                    const int vv = ((c >> (5 * k)) & 31) * mk / 128;
                     o |= (vv > 31 ? 31 : vv) << (5 * k);
                 }
                 c = (unsigned short)o;
@@ -889,11 +911,15 @@ static void soft_tri(const unsigned short *src, unsigned short *dst, const float
         }
 }
 static void soft_grab4(int ks, const float *s, int kd, const float *d, int n, int semi, int abr, int raw, int r, int g,
-                       int b) {
-    const int mod[3] = {r, g, b};
+                       int b, const unsigned char *rgb) {
     for (int i = 0; i < n; i++, s += 8, d += 8) {
-        soft_tri(psx_wide_plane(ks), psx_wide_plane(kd), d, d + 2, d + 4, s, s + 2, s + 4, semi, abr, raw, mod);
-        soft_tri(psx_wide_plane(ks), psx_wide_plane(kd), d + 2, d + 6, d + 4, s + 2, s + 6, s + 4, semi, abr, raw, mod);
+        int c[4][3];
+        for (int h = 0; h < 4; h++)
+            for (int k = 0; k < 3; k++) c[h][k] = rgb ? rgb[12 * i + 3 * h + k] : (k == 0 ? r : k == 1 ? g : b);
+        const int m0[3][3] = {{c[0][0], c[0][1], c[0][2]}, {c[1][0], c[1][1], c[1][2]}, {c[2][0], c[2][1], c[2][2]}};
+        const int m1[3][3] = {{c[1][0], c[1][1], c[1][2]}, {c[3][0], c[3][1], c[3][2]}, {c[2][0], c[2][1], c[2][2]}};
+        soft_tri(psx_wide_plane(ks), psx_wide_plane(kd), d, d + 2, d + 4, s, s + 2, s + 4, semi, abr, raw, m0);
+        soft_tri(psx_wide_plane(ks), psx_wide_plane(kd), d + 2, d + 6, d + 4, s + 2, s + 6, s + 4, semi, abr, raw, m1);
     }
 }
 const PsxWideOps psx_wide_soft_ops = {soft_fill, soft_copy, soft_load, 0, 0, soft_grab, soft_grab4};

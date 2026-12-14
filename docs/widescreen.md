@@ -189,8 +189,20 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   its quads are zoomed 1.175 about (227, 112) (port_wide_ark_earth, a counted patch on the call), the least that
   covers the plane on every frame with the pan carried along as a zoomed camera's would be. Host, Azahar and the Old
   3DS: every Earth frame covered edge to edge.
-  Open: Phoenix's turned ring feedback (around frame 1860) leaves small dark wedges in the plane's outer corners,
-  where the turn reaches past the 40 columns the source plane holds beyond the frame.
+  Phoenix's corners (the wedges noted earlier as its turned feedback's; traced, two other causes): its flame swirl,
+  two textured cones turning round the summon seen down their axis, ended inside the wide view's corners (straight-
+  edged dark wedges turning there; 4:3 shows none): while wide the cones are 1.25 as wide across (patches; 1.2 left a
+  corner wedge at 1892). And its glow fan (fxm_drawRadialScreenGrid, an additive self-copy in 4 rings, waved) kept
+  its texels to the PS1's frame: in the margins it stretched the edge column (straight edges where a quad's clamp
+  began) and read the rows below 218 (a darker patch and a seam along a ring, bottom corners, the ring stage). While
+  wide the fan is drawn from the shown frame's plane instead (wide_grid.c port_wide_radial_grid, through grab4 with
+  each corner's colour: grab4 takes gouraud now), its texels the margins' where they lie. With the game's clamps it
+  draws what the game's fan does (mean difference under 0.5); unclamped, the ring's continuation in the margins
+  feeds the glow, so the ring stage's halo differs a little from 4:3's inside the frame too (the wider picture's own,
+  not a seam). The host's grab triangles also take the top-left rule now (shared edges drawn twice were bright dashes
+  under additive blending; the 3DS's GPU already had it). Host, Azahar, Old 3DS: the ring stage and swirl clean at
+  every corner; Phoenix's heaviest beats 2780 / 2817 ms (2734-2863 before). Flare's fan (fx_07d, radius 119 round
+  the target) stays inside the picture: unchanged.
 - 2026-12-13: the encounter swirl (swirl_update, boosters.c's wrapper) copies the frame on screen into the next and
   turns it over the PS1's 320 columns; the copy carried the margins along unturned, the world map frozen beside it
   (and blocky sky from its blur). While it runs wide every plane's margins are black (psx_wide_margins_black): it ends

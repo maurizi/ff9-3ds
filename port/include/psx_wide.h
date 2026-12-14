@@ -36,7 +36,10 @@ int psx_wide_grid_owns(const void *packet); /* (wide_grid.c: a grid's packet, ca
  * coordinates, s its texels in the coordinates of the frame at VRAM (src_x, src_y) (past its edges: its plane's
  * margins; wide_grid.c) */
 void psx_wide_grab4_now(int src_x, int src_y, const float *s, const float *d, int n, int semi, int abr, int raw, int r,
-                        int g, int b); /* (every plane's margins black: the encounter swirl) */
+                        int g, int b);
+/* the same, gouraud: rgb 12 a quad (each corner's r, g, b, 128 = as it is) */
+void psx_wide_grab4g_now(int src_x, int src_y, const float *s, const float *d, int n, int semi, int abr, int raw,
+                         const unsigned char *rgb); /* (every plane's margins black: the encounter swirl) */
 /* (textured: an upright rectangle exactly the frame's width or height alone, stretched; not a frame's own pixels) */
 void psx_wide_spread_t(int *x, int *y, int n, int textured);
 /* direct: the PS1's drawing area (x0, y0, x1, y1 inclusive) and offset, gp0_state holding the plane's */
@@ -61,8 +64,10 @@ typedef struct {
     void (*grab)(int ks, float sx0, float sy0, float sx1, float sy1, int kd, int dx, int dy, int w, int h, int semi,
                  int abr, int raw, int r, int g, int b);
     /* (optional) the same for n quads of plane kd (d: 8 a quad, corners x, y in the PS1's order, triangles 0-1-2,
-     * 1-3-2) from plane ks's texels at s (8 a quad; a screen grid's cells, drawn together: wide_grid.c) */
-    void (*grab4)(int ks, const float *s, int kd, const float *d, int n, int semi, int abr, int raw, int r, int g, int b);
+     * 1-3-2) from plane ks's texels at s (8 a quad; a screen grid's cells, drawn together: wide_grid.c). rgb: NULL,
+     * or each corner's own (12 a quad, in the corners' order: gouraud, the radial glow's rings), r, g, b unused */
+    void (*grab4)(int ks, const float *s, int kd, const float *d, int n, int semi, int abr, int raw, int r, int g, int b,
+                  const unsigned char *rgb);
 } PsxWideOps;
 extern const PsxWideOps *psx_wide_ops;
 extern const PsxWideOps psx_wide_soft_ops; /* (the software renderer's: wide.c) */
