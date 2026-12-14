@@ -313,13 +313,21 @@ void port_wide_walk3(const EvtObject *o, s32 *x) {
         *x = 2800;
     }
 }
-/* object flags (op 0x93): field 103's square hides its NPCs (uids 6-17: the jump rope among them) once off the PS1's
- * screen; wide, they would vanish in view. The flags as they were (port_wide_flags_saved) kept */
+/* object flags (op 0x93): field 103's square hides its NPCs (uids 6-17: the jump rope among them) while they are off
+ * the PS1's screen (the script sets flags 14 again and again); wide, they would vanish in view. Each time, one standing
+ * where the wide view sees it (a body some 16 wide each side, 80 tall) keeps the flags it was shown with; one past even
+ * the wide view is hidden as the game hides it (kept shown everywhere, the square drew all of its crowd every frame:
+ * twice the model groups of the PS1's, a fifth of an Old 3DS's frame) */
 int port_wide_flags_saved;
+static int actor_screen(const EvtObject *a, int *sx, int *sy); /* (below) */
+static u8 shown_flags[32], shown_known[32]; /* (each NPC's flags when the script last showed it) */
 int port_wide_cflag(const EvtObject *o, int flags) {
-    if (fixes_on() && field_id() == 103 && flags == 14 && o && o->uid >= 6 && o->uid <= 17)
-        return port_log("wide: field 103, uid %d left shown\n", o->uid), port_wide_flags_saved;
-    return flags;
+    if (!fixes_on() || field_id() != 103 || !o || o->uid < 6 || o->uid > 17) return flags;
+    if (flags != 14) { shown_flags[o->uid] = (u8)flags, shown_known[o->uid] = 1; return flags; }
+    int sx, sy;
+    if (!actor_screen(o, &sx, &sy) || sx + 16 <= -WIDE_X || sx - 16 >= SCREEN_W + WIDE_X || sy <= -WIDE_Y || sy - 80 >= SCREEN_H + WIDE_Y)
+        return flags; /* (out of the wide view too: hidden, as the PS1 hides it) */
+    return shown_known[o->uid] ? shown_flags[o->uid] : port_wide_flags_saved;
 }
 
 /* ---- the bars: a listed scene's margins black -------------------------------------------------------------------- */
@@ -338,25 +346,32 @@ static void bars_draw(void) {
         addPrim(ot, p);
     }
 }
+/* an actor's feet on the PS1's screen, as fld_drawModels projects them: 0 behind the camera */
+static int actor_screen(const EvtObject *a, int *sx, int *sy) {
+    if (!g_fieldBgData) return 0;
+    const MATRIX *m = &g_gameState->gameData->viewMatrix;
+    const BgCamera *cam = cam_ptr(g_fieldBgData, g_fieldBgState.cameraId);
+    const int64_t vx = a->pos.vx, vy = a->pos.vy, vz = a->pos.vz;
+    const int64_t X = ((m->m[0][0] * vx + m->m[0][1] * vy + m->m[0][2] * vz) >> 12) + m->t[0];
+    const int64_t Y = ((m->m[1][0] * vx + m->m[1][1] * vy + m->m[1][2] * vz) >> 12) + m->t[1];
+    const int64_t Z = ((m->m[2][0] * vx + m->m[2][1] * vy + m->m[2][2] * vz) >> 12) + m->t[2];
+    if (Z <= 0) return 0;
+    const int64_t H = *g_fieldBgState.projDist;
+    *sx = (s16)cam->centerX + g_fieldBgState.geomOffsetX + (int)(X * H / Z);
+    *sy = (s16)cam->centerY + g_fieldBgState.geomOffsetY + (int)(Y * H / Z);
+    return 1;
+}
 /* FF9_WIDE_ACTORLOG=1 (host, tools/wide_scenes.py): each field frame, every actor standing where only the wide view
  * sees it (its feet projected as fld_drawModels projects them; a body some 16 wide each side, 80 tall) logged */
 static void actor_log(void) {
     static int on = -1;
     if (on < 0) { char *getenv(const char *); const char *e = getenv("FF9_WIDE_ACTORLOG"); on = e && *e == '1'; }
     if (!on || (g_gameState->gameData->flags & GD_HIDE_MODELS)) return;
-    const MATRIX *m = &g_gameState->gameData->viewMatrix;
-    const BgCamera *cam = cam_ptr(g_fieldBgData, g_fieldBgState.cameraId);
     for (EvtListNode *n = evt_getObjectList(); n; n = n->next) {
         const EvtObject *a = n->obj;
         if (a->kind != EVT_KIND_ACTOR || a->state != EVT_STATE_RUNNING || !(a->flags & EVT_OBJ_ENABLED)) continue;
-        const int64_t vx = a->pos.vx, vy = a->pos.vy, vz = a->pos.vz;
-        const int64_t X = ((m->m[0][0] * vx + m->m[0][1] * vy + m->m[0][2] * vz) >> 12) + m->t[0];
-        const int64_t Y = ((m->m[1][0] * vx + m->m[1][1] * vy + m->m[1][2] * vz) >> 12) + m->t[1];
-        const int64_t Z = ((m->m[2][0] * vx + m->m[2][1] * vy + m->m[2][2] * vz) >> 12) + m->t[2];
-        if (Z <= 0) continue;
-        const int64_t H = *g_fieldBgState.projDist;
-        const int sx = (s16)cam->centerX + g_fieldBgState.geomOffsetX + (int)(X * H / Z);
-        const int sy = (s16)cam->centerY + g_fieldBgState.geomOffsetY + (int)(Y * H / Z);
+        int sx, sy;
+        if (!actor_screen(a, &sx, &sy)) continue;
         if (sy <= -WIDE_Y || sy - 80 >= SCREEN_H + WIDE_Y) continue;
         const int side = sx + 16 < 0 && sx + 16 > -WIDE_X ? -1 : sx - 16 >= SCREEN_W && sx - 16 < SCREEN_W + WIDE_X ? 1 : 0;
         if (side < 0 && (sx + 16 <= shown_x0 || bar_w[0] == WIDE_X)) continue; /* (under the mask or a scene's bar) */

@@ -333,10 +333,11 @@ void plat_wait_frame(void) {
                   ctr_rb_n[i] = 0;
               }
               if (o) port_log("readbacks (cause:count, its last rectangle):%s\n", b); }
-            { extern unsigned ctr_bg_replays, ctr_bg_records; static unsigned r0, k0;
+            { extern unsigned ctr_bg_replays, ctr_bg_records, ctr_bg_shifted; static unsigned r0, k0, s0;
               if (ctr_bg_replays != r0 || ctr_bg_records != k0)
-                  port_log("background runs: %u drawn from their copies, %u kept anew\n", ctr_bg_replays - r0, ctr_bg_records - k0);
-              r0 = ctr_bg_replays, k0 = ctr_bg_records; }
+                  port_log("background runs: %u drawn from their copies (%u of them moved), %u kept anew\n", ctr_bg_replays - r0,
+                           ctr_bg_shifted - s0, ctr_bg_records - k0);
+              r0 = ctr_bg_replays, k0 = ctr_bg_records, s0 = ctr_bg_shifted; }
             { extern unsigned ctr_top_replays, ctr_top_records; static unsigned r0, k0;
               if (ctr_top_replays != r0 || ctr_top_records != k0)
                   port_log("top screen's list: %u drawn from its copy, %u kept anew\n", ctr_top_replays - r0, ctr_top_records - k0);

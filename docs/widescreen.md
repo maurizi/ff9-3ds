@@ -226,6 +226,20 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   additive ones end where the margins' mask does (the PS1's reach) or past the view. Host (the candle scenario and
   the real New Game path, Zidane walked into every corner: no frame with a lit edge but his own light at the
   bottom) and Azahar; the lit room after the candle unchanged. Old 3DS not run (the console was in use).
+- 2026-12-14: Alexandria's slowdowns wide (user: a new game, Vivi walking). Old 3DS, Vivi walked 40 s in each of
+  fields 100-117 (quiet jobs, ms a beat of 120 VBlanks, 2005 full speed): the slow ones were field 103 (the square:
+  2080-2444 wide, ~2005 sharp; the runs of 105, 109, 110 slow only once Vivi walked into it) and 107 (2000-2692 wide,
+  1978-2393 sharp). Field 103: Memoria's fix (its NPCs, uids 6-17, kept shown where the script hides them off the
+  PS1's screen) kept the whole crowd drawn every frame, far past the wide view too: 1800 model groups a beat against
+  780-900 (and a log line each time the script hid one, thousands a minute to the card). Now each hide is let through
+  when the NPC stands past the wide view (a body 16 wide each side): host, every NPC hidden lay outside x -56..376,
+  every one shown inside; the groups 780-961. Console: 1964-2140 after the beat that loads it (2225-2275, as sharp's
+  2207-2233). Background runs: a field's layers were redrawn tile by tile in every frame the camera moved (0 replays
+  of 120 a beat while walking); a run whose tiles all moved by the same amount (every tile within the scissor before
+  and after) is now drawn from its copy, moved (render.c bg_memo_same, ctr_sw_bgshift): 85-104 replays a beat at
+  103, frames identical in Azahar (fields 103 and 107, 257 frames each, on against off). Field 107 is left slow
+  wide (2000-2635): its windmill and the right-hand NPCs come into the margin, their polygons a third more of the
+  walk's (ko 2: 21 ms against 15); sharp too reaches 2280. A cheaper polygon path is the lever there.
 - 2026-12-13: the encounter swirl (swirl_update, boosters.c's wrapper) copies the frame on screen into the next and
   turns it over the PS1's 320 columns; the copy carried the margins along unturned, the world map frozen beside it
   (and blocky sky from its blur). While it runs wide every plane's margins are black (psx_wide_margins_black): it ends

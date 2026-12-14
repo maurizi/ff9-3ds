@@ -4115,8 +4115,15 @@ HOT_DRAW static inline __attribute__((always_inline)) int poly_k(const unsigned 
         x[i] = (int)(xy & 0x7FF) - (int)((xy & 0x400) << 1) + ox;
         y[i] = (int)((xy >> 16) & 0x7FF) - (int)((xy >> 15) & 0x800) + oy;
     }
-    if (__builtin_expect(psx_wide_pass, 0) && (!textured || (nv == 4 && m.depth != 2)))
-        psx_wide_spread_t(x, y, nv, textured); /* (across the area: the plane's; wide.c) */
+    if (__builtin_expect(psx_wide_pass, 0) && (!textured || (nv == 4 && m.depth != 2))) {
+        /* (across the area: the plane's; wide.c. Only one reaching the area's edge can be: the others not called for,
+         * a model's every quad in a field) */
+        int ax0 = x[0], ax1 = x[0], ay0 = y[0], ay1 = y[0];
+        for (int i = 1; i < nv; i++) ax0 = imin(ax0, x[i]), ax1 = imax(ax1, x[i]), ay0 = imin(ay0, y[i]), ay1 = imax(ay1, y[i]);
+        if (ax0 <= psx_wide_area[0] + psx_wide_dx || ax1 >= psx_wide_area[2] + psx_wide_dx || ay0 <= psx_wide_area[1] + psx_wide_dy ||
+            ay1 >= psx_wide_area[3] + psx_wide_dy)
+            psx_wide_spread_t(x, y, nv, textured);
+    }
     /* (what is off the drawing area left before its texture is looked up: a crowd's models, mostly) */
     /* (the PS1's triangles (0,1,2) and (1,3,2), each skipped 1024 or more wide or 512 or more high: r_poly) */
     int x0 = imin(imin(x[0], x[1]), x[2]), x1 = imax(imax(x[0], x[1]), x[2]);
@@ -4992,18 +4999,47 @@ HOT_DRAW static int bg_memo_textures(const BgMemo *m) {
     }
     return 1;
 }
-HOT_DRAW static int bg_memo_same(const BgMemo *m, const u32 *head, int count, const u16 sc[4]) {
+/* (a tile's place from its packet's xy word, as gp0_sprite16_setup takes it) */
+static inline int bg_xy_x(u32 xy) { return (int)(xy & 0x7FF) - (int)((xy & 0x400) << 1); }
+static inline int bg_xy_y(u32 xy) { return (int)((xy >> 16) & 0x7FF) - (int)((xy >> 15) & 0x800); }
+int ctr_sw_bgshift = 1; /* (0: a run whose tiles all moved by the same amount is drawn tile by tile, as before) */
+unsigned ctr_bg_shifted;
+/* the copy still the run's: 1, *dx, *dy 0 when its tiles are as they were; or 1 and the amount every tile moved by
+ * when only that differs (the picture scrolled: a field's camera following the player, which made every walking frame
+ * draw its layers tile by tile), every tile then and now within the scissor (the copy holds only the tiles drawn) */
+HOT_DRAW static int bg_memo_same(const BgMemo *m, const u32 *head, int count, const u16 sc[4], int *dx, int *dy) {
+    *dx = *dy = 0;
     if (!m->valid || m->count != count || window_ranges_touch(m->lo, m->hi) || !bg_memo_textures(m) || m->ofs_x != gp0_state.ofs_x ||
         m->ofs_y != gp0_state.ofs_y || m->wp != psx_wide_pass || m->set_mask != gp0_state.set_mask || m->check_mask != gp0_state.check_mask ||
         !sc_same(m->sc, sc))
         return 0;
     const u32 *p = head, *w = m->words;
-    for (int i = 0; i < count; i++, p = bg_tile_next(p), w += 5)
-        if (p[1] != w[0] || p[2] != w[1] || p[3] != w[2] || p[4] != w[3] || p[5] != w[4]) return 0;
+    int moved = 0;
+    for (int i = 0; i < count; i++, p = bg_tile_next(p), w += 5) {
+        if (p[1] != w[0] || p[2] != w[1] || p[3] != w[2] || p[5] != w[4]) return 0;
+        if (p[4] == w[3] && !moved) continue;
+        if (!ctr_sw_bgshift) return 0;
+        const int ddx = bg_xy_x(p[4]) - bg_xy_x(w[3]), ddy = bg_xy_y(p[4]) - bg_xy_y(w[3]);
+        if (!moved) {
+            if (i) return 0; /* (some tiles moved and some didn't) */
+            moved = 1, *dx = ddx, *dy = ddy;
+        } else if (ddx != *dx || ddy != *dy)
+            return 0;
+    }
+    if (!moved) return 1;
+    /* (every tile, where it was and where it is, at least partly within the scissor: drawn both times) */
+    p = head, w = m->words;
+    for (int i = 0; i < count; i++, p = bg_tile_next(p), w += 5) {
+        for (int k = 0; k < 2; k++) {
+            const u32 xy = k ? p[4] : w[3];
+            const int x = bg_xy_x(xy) + gp0_state.ofs_x, y = bg_xy_y(xy) + gp0_state.ofs_y;
+            if (x + 16 <= sc[0] || x >= sc[2] || y + 16 <= sc[1] || y >= sc[3]) return 0;
+        }
+    }
     return 1;
 }
 /* the copy drawn: 0 if there was no room this frame (the caller draws the tiles) */
-HOT_DRAW static int bg_memo_draw(BgMemo *m, const u32 *head) {
+HOT_DRAW static int bg_memo_draw(BgMemo *m, const u32 *head, int dx, int dy) {
     run_flush();
     if (run_room() < m->prims + 16 || vb_used + m->nv + 64 > vb_top || nbatches + (unsigned)m->nb + 2 > MAX_BATCHES) {
         gpu_sync();
@@ -5012,6 +5048,12 @@ HOT_DRAW static int bg_memo_draw(BgMemo *m, const u32 *head) {
     gp0_note_sprites(head[1], (unsigned)m->count);
     /* (its cells, as gpu_draws notes each tile's: row by row, each stretch of them; in the frame's coordinates) */
     if (m->wp) wide_stale[m->wp - 1] = 1;
+    if (dx || dy) { /* (moved: its box moved, within what it may draw into (the frame's part of it, wide)) */
+        int x0 = m->box[0] + dx, y0 = m->box[1] + dy, x1 = m->box[2] + dx, y1 = m->box[3] + dy;
+        if (m->wp) x0 = imax(x0, psx_wide_area[0]), y0 = imax(y0, psx_wide_area[1]), x1 = imin(x1, psx_wide_area[2] + 1), y1 = imin(y1, psx_wide_area[3] + 1);
+        else x0 = imax(x0, m->sc[0]), y0 = imax(y0, m->sc[1]), x1 = imin(x1, m->sc[2]), y1 = imin(y1, m->sc[3]);
+        if (x0 < x1 && y0 < y1) gpu_draws(x0, y0, x1, y1);
+    } else
     for (int cy = 0; cy < CH; cy++)
         for (u32 r = m->rows[cy]; r;) {
             const int cx0 = __builtin_ctz(r);
@@ -5028,6 +5070,11 @@ HOT_DRAW static int bg_memo_draw(BgMemo *m, const u32 *head) {
     const float dd = (float)depth_next - (float)m->d0;
     if (dd != 0)
         for (unsigned i = 0; i < m->nv; i++) o[i].d += dd;
+    if (dx || dy) {
+        const float fx = (float)dx, fy = (float)dy;
+        for (unsigned i = 0; i < m->nv; i++) o[i].x += fx, o[i].y += fy;
+        ctr_bg_shifted++;
+    }
     const int saved_target = cur_target, saved_mask = cur_mask;
     for (int i = 0; i < m->nb; i++) {
         const Batch *b = &m->b[i];
@@ -5064,9 +5111,10 @@ HOT_DRAW static int bg_run_do(unsigned int *head, int count) {
         if (frames_drawn - m->hold < 240) return bg_run_tiles(head, count, sc);
         m->fails = 0;
     }
-    if (m && bg_memo_same(m, (const u32 *)head, count, sc)) {
+    int dx, dy;
+    if (m && bg_memo_same(m, (const u32 *)head, count, sc, &dx, &dy)) {
         psx_gpu_packet = (const u32 *)head;
-        if (bg_memo_draw(m, (const u32 *)head)) { m->fails = 0; return 1; }
+        if (bg_memo_draw(m, (const u32 *)head, dx, dy)) { m->fails = 0; return 1; }
     }
     if (!m) m = old, m->fails = 0;
     if (++m->fails >= 4) m->hold = frames_drawn;
