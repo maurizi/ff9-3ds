@@ -125,11 +125,18 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   PS1's: the other frame's pages overlapped it, and the grab read a stale copy, in bands (Doomsday, wide only): now
   psx_wide_area. Old 3DS: the wide world map battle 2005 ms a beat; Doomsday's spell, short of full speed sharp too, at
   its heaviest beats 2251 / 2087 sharp and 2479 / 2194 / 2163 wide.
-  Left: Phoenix (a turning, zooming grab: its cells reach the margins on screen, but what they sample stops at the
-  source frame's edges) and Madeen (a grab of a copy moved to VRAM 512,256, not of a frame). Two tries at carrying
-  turned cells on (by their screen corners, then by their source columns, extrapolated along each row) made other
-  spells worse: Doomsday's zoom grid is turned a little, and in its feedback blur the extrapolation compounded frame
-  after frame (Doomsday 0 -> 6 seams, Ark 1 -> 12). Not kept.
+  Phoenix and Madeen, then: neither was a grab of a copy. Their box over the PS1's 320 columns was
+  btlfx_drawRippleGrid's (rows of waved gradient quads at x = col * 320 / cols, additive glow bands): laid out from
+  -40 to 360 while wide (a counted patch). Then btlfx_drawScreenGrid (49 modules: the frame on screen drawn back as a
+  grid, turned, scaled, waved): a turned or waved grid whose texels span the whole frame is carried on past it
+  (port/game/wide_grid.c, the function renamed): 40 texels a side and 12 above and below, in the grid's own cells,
+  each corner through its transform and vertex function, sampling the shown frame's plane (a new op,
+  PsxWideOps.grab4), drawn at the grid's ordering-table entry through a port marker. Upright grids stay grab_margins'.
+  And an untextured quad with a side exactly on the area's edge and the sides meeting it along the other axis (Ark's
+  veil, a column of trapezoids) has that side moved to the plane's edge (Dragon Breath's beam, clamped to the edge
+  but slanted, is not). The sweep: 9 -> 6 spells, all one frame: four the same background pillar at the frame's
+  edge, Phoenix's sparkles, Atomos's own backdrop ending above the frame. Azahar: Phoenix's glow across the top
+  screen. Left: a strip of stale pixels in a battle's bottom margin (11 lines) in some effects' frames.
 - 2026-12-13: the encounter swirl (swirl_update, boosters.c's wrapper) copies the frame on screen into the next and
   turns it over the PS1's 320 columns; the copy carried the margins along unturned, the world map frozen beside it
   (and blocky sky from its blur). While it runs wide every plane's margins are black (psx_wide_margins_black): it ends

@@ -1,0 +1,120 @@
+/* Battle effects' screen grids drawn wide (docs/widescreen.md).
+ *
+ * btlfx_drawScreenGrid (ovl_0b, renamed by config/renames.txt; 49 effect modules call it) draws the frame on screen
+ * back over the one being drawn as a grid of 15-bit quads, turned, scaled and waved (Phoenix's ripple and glow, zoom
+ * and feedback blurs). Its source is the PS1's 320 columns: a grid over the whole of them ends at their edges, and
+ * wide, the margins beyond show what was drawn before it, a straight-edged box where the grid's picture stops.
+ * While wide, a grid whose texels span the whole frame is carried on past it: 40 texels a side, 12 above and below,
+ * in cells of the grid's own rows and columns, each corner through the grid's transform and vertex function as the
+ * game's corners go, sampling the shown frame's wide plane (psx_wide_grab4_now). The cells are drawn where the
+ * grid's are in the ordering table: a marker linked at its entry (gpu.c's port markers), whose cells the walk draws.
+ */
+#include "psyq_port.h"
+#include "ovl_0b.h"
+#include "psx_mem.h"
+#include "psx_wide.h"
+#include "effect_bridge.h"
+#include <stdint.h>
+
+extern int psx_wide_on;
+extern const unsigned char *psx_ot_marker_lo, *psx_ot_marker_hi;
+void psx_gpu_sync(void);
+
+void o0b_btlfx_drawScreenGrid_game(u32 otz, s32 centerX, s32 centerY, s32 cellW, s32 cellH, s32 cols, s32 rows, s32 ofsX,
+                                   s32 ofsY, SVECTOR *rot, VECTOR *scale, CVECTOR *color, s32 abr, void (*vertexFn)(SVECTOR *));
+
+#define MARKERS 8 /* (a draw buffer's: grids a frame) */
+#define CELLS 64  /* (a grid's: at most 2 x (rows + 2) + 2 x cols) */
+#define EXT_X 40
+#define EXT_Y 12
+typedef struct { float s[8], d[8]; } Cell;
+typedef struct {
+    int n, src_x, src_y, semi, abr, r, g, b;
+    Cell cell[CELLS];
+} Grid;
+static Grid grids[2][MARKERS];
+static int grid_n[2];
+static long grid_frame[2];
+/* the markers: a word each (a packet of no words), in PS1 RAM the walk's links reach (after field_wide.c's masks: a
+ * field's, unused in a battle) */
+#define MARK_BASE ((u32 *)(PSX_PORT_PACKETS + 0x80))
+_Static_assert(0x80 + 2 * MARKERS * 4 <= PSX_PORT_PACKETS_SIZE, "markers");
+
+/* gpu.c's walk at a marker (field_bg.c's port_ot_marker): 1 if it was a grid's */
+int port_wide_grid_marker(unsigned int *m) {
+    const uintptr_t i = (uintptr_t)((u32 *)m - MARK_BASE);
+    if ((u32 *)m < MARK_BASE || i >= 2 * MARKERS) return 0;
+    const Grid *gr = &grids[i / MARKERS][i % MARKERS];
+    for (int c = 0; c < gr->n; c++)
+        psx_wide_grab4_now(gr->src_x, gr->src_y, gr->cell[c].s, gr->cell[c].d, gr->semi, gr->abr, 0, gr->r, gr->g, gr->b);
+    return 1;
+}
+
+/* a corner: the texel (sx, sy) of the frame, through the grid's transform as btlfx_drawScreenGrid takes its own */
+static void corner(float *s, float *d, int sx, int sy, int cx, int cy, void (*vertexFn)(SVECTOR *)) {
+    SVECTOR v = {(s16)(sx - cx), (s16)(sy - cy), 0, 0};
+    if (vertexFn) port_effect_call_words((u32)(uintptr_t)vertexFn, (u32[]){(u32)(uintptr_t)&v}, 1);
+    long sxy, p, flag;
+    RotTransPers(&v, &sxy, &p, &flag);
+    s[0] = (float)sx, s[1] = (float)sy;
+    d[0] = (float)(s16)(sxy & 0xFFFF), d[1] = (float)(s16)(sxy >> 16);
+}
+
+void o0b_btlfx_drawScreenGrid(u32 otz, s32 centerX, s32 centerY, s32 cellW, s32 cellH, s32 cols, s32 rows, s32 ofsX, s32 ofsY,
+                              SVECTOR *rot, VECTOR *scale, CVECTOR *color, s32 abr, void (*vertexFn)(SVECTOR *)) {
+    CVECTOR col = *color; /* (the game's call sets its code: the colour as it was) */
+    o0b_btlfx_drawScreenGrid_game(otz, centerX, centerY, cellW, cellH, cols, rows, ofsX, ofsY, rot, scale, color, abr, vertexFn);
+    if (!psx_wide_on || otz >= OT_LEN || cellW <= 0 || cellH <= 0 || cols <= 0 || rows <= 0) return;
+    const RECT *disp = &g_btlfxEnv->dispEnv->disp;
+    /* (the grid's texels: the frame's x0..x1, y0..y1. Only one over the whole frame is carried on) */
+    const int x0 = centerX - ofsX * cellW, x1 = x0 + cols * cellW, y0 = centerY - ofsY * cellH, y1 = y0 + rows * cellH;
+    const int whole_x = x0 <= 0 && x1 >= disp->w, whole_y = y0 <= 0 && y1 >= disp->h;
+    if (!whole_x && !whole_y) return;
+    /* (an upright grid's quads are carried on by wide.c's grab_margins, quad by quad: only a turned or waved one here) */
+    if (!vertexFn && !rot->vx && !rot->vy && !rot->vz) return;
+    const int buf = g_gameState->gameData->drawBuf & 1;
+    long VSync(long);
+    if (grid_frame[buf] != VSync(-1)) grid_frame[buf] = VSync(-1), grid_n[buf] = 0;
+    if (grid_n[buf] >= MARKERS) return;
+    Grid *gr = &grids[buf][grid_n[buf]];
+    u32 *mark = MARK_BASE + buf * MARKERS + grid_n[buf]++;
+    gr->n = 0, gr->src_x = disp->x, gr->src_y = disp->y;
+    gr->semi = abr != BTLFX_ABR_OPAQUE, gr->abr = abr == BTLFX_ABR_OPAQUE ? 0 : abr;
+    gr->r = col.r, gr->g = col.g, gr->b = col.b;
+    /* (the lattice: the grid's lines, and beyond them the margins' (one cell each way)) */
+    int xs[40], ys[40], nx = 0, ny = 0;
+    if (whole_x) xs[nx++] = x0 - EXT_X;
+    for (int i = 0; i <= cols && nx < 38; i++) xs[nx++] = x0 + i * cellW;
+    if (whole_x) xs[nx++] = x1 + EXT_X;
+    if (whole_y) ys[ny++] = y0 - EXT_Y;
+    for (int j = 0; j <= rows && ny < 38; j++) ys[ny++] = y0 + j * cellH;
+    if (whole_y) ys[ny++] = y1 + EXT_Y;
+    long ox, oy;
+    ReadGeomOffset(&ox, &oy);
+    SetGeomOffset(centerX, centerY);
+    MATRIX mat;
+    math_rotMatrixYXZ(rot, &mat);
+    VECTOR sc = *scale;
+    sc.vz = ONE;
+    ScaleMatrix(&mat, &sc);
+    mat.t[0] = mat.t[1] = 0;
+    mat.t[2] = ReadGeomScreen();
+    SetRotMatrix(&mat);
+    SetTransMatrix(&mat);
+    for (int j = 0; j + 1 < ny; j++)
+        for (int i = 0; i + 1 < nx; i++) {
+            const int in_x = xs[i] >= x0 && xs[i + 1] <= x1, in_y = ys[j] >= y0 && ys[j + 1] <= y1;
+            if (in_x && in_y) continue; /* (the game's own) */
+            if (gr->n == CELLS) break;
+            Cell *c = &gr->cell[gr->n++];
+            corner(&c->s[0], &c->d[0], xs[i], ys[j], centerX, centerY, vertexFn);
+            corner(&c->s[2], &c->d[2], xs[i + 1], ys[j], centerX, centerY, vertexFn);
+            corner(&c->s[4], &c->d[4], xs[i], ys[j + 1], centerX, centerY, vertexFn);
+            corner(&c->s[6], &c->d[6], xs[i + 1], ys[j + 1], centerX, centerY, vertexFn);
+        }
+    SetGeomOffset(ox, oy);
+    psx_ot_marker_lo = (const unsigned char *)MARK_BASE;
+    psx_ot_marker_hi = (const unsigned char *)(MARK_BASE + 2 * MARKERS);
+    *mark = 0; /* (a packet of no words: the walk's marker) */
+    addPrim(&g_btlfxEnv->ot[otz], mark);
+}

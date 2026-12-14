@@ -2127,7 +2127,31 @@ static void wide_grab(int ks, float sx0, float sy0, float sx1, float sy1, int kd
     cur_target = saved;
     cur_mask = saved_mask;
 }
-static const PsxWideOps ctr_wide_ops = {wide_fill, wide_copy, wide_load, 1, wide_state, wide_grab};
+/* (a screen grid's cell past the frame, wide_grid.c: the same, a quad of any corners. Opaque too: both page passes
+ * drawn as they are, texel 0 drawn black (the planes' alpha can't tell it from the rest)) */
+static void wide_grab4(int ks, const float sq[8], int kd, const float d[8], int semi, int abr, int raw, int r, int g, int b) {
+    if (!wide_rt[0] || ks == kd) return;
+    static const u16 sc[4] = {0, 0, WIDE_W, WIDE_H};
+    wide_source_drawn(5 + ks);
+    const int saved = cur_target, saved_mask = cur_mask;
+    cur_target = 5 + kd;
+    wide_stale[kd] = 1;
+    cur_mask = (gp0_state.set_mask ? MASK_SET : 0) | (gp0_state.check_mask ? MASK_CHECK : 0);
+    const u32 bgr = (u32)b << 16 | (u32)g << 8 | (u32)r;
+    const u32 c = raw ? 0xFF808080u : 0xFF000000u | ((((bgr & 0xFF00FFu) * 31u) >> 5 & 0xFF00FFu) | (((bgr & 0x00FF00u) * 31u) >> 5 & 0x00FF00u));
+    const float ox = (float)WIDE_PX(ks);
+    static const int idx[6] = {0, 1, 2, 1, 3, 2};
+    for (int eye = 0; eye < 2; eye++)
+        for (int p = 0; p < 2; p++) {
+            Vtx *v = alloc_vtx(6);
+            for (int k = 0; k < 6; k++)
+                v[k] = (Vtx){d[2 * idx[k]], d[2 * idx[k] + 1], 0, sq[2 * idx[k]] + ox, sq[2 * idx[k] + 1], c, 0};
+            add_batch(p ? K_PAGE_SEMI : K_PAGE_OP, p && semi ? abr : NO_BLEND, 1 << eye, sc, &wide_tex[eye], v - vb, 6);
+        }
+    cur_target = saved;
+    cur_mask = saved_mask;
+}
+static const PsxWideOps ctr_wide_ops = {wide_fill, wide_copy, wide_load, 1, wide_state, wide_grab, wide_grab4};
 
 /* ---- textures ----------------------------------------------------------------------------------------------- */
 

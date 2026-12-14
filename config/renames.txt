@@ -107,3 +107,5 @@ src/ovl_0b/btl_status o0b_btl_updateUnitStatus o0b_btl_updateUnitStatus_game
 # ... and the Config screen's Battle Style and Battle Speed rows dim while it is on (port/game/config_touch.c).
 src/ovl_34/ovl_34 o34_menuConfig_drawAtbRow o34_menuConfig_drawAtbRow_game
 src/ovl_34/ovl_34 o34_menuConfig_drawBattleSpeedRow o34_menuConfig_drawBattleSpeedRow_game
+# Battle effects' screen grids carried past the frame while wide (port/game/wide_grid.c).
+src/ovl_0b/btlfx_op o0b_btlfx_drawScreenGrid o0b_btlfx_drawScreenGrid_game

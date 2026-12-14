@@ -113,6 +113,16 @@ static void pass_end(void) {
  * shifted (exclusive), pa the plane's (inclusive, already extended) */
 /* an untextured primitive across the area spread across the plane; and an upright rectangle with an edge on the
  * area's edge, that edge on the plane's (a battle's tint and flashes are tiles across the frame: 8 of 80x110) */
+/* a quad's two corners with p at e or e2 (an edge), the other two's q the same pair as theirs: the sides meeting the
+ * edge run along the other axis */
+static int edge_pairs(const int *p, const int *q, int e, int e2, int on[2], int off[2]) {
+    int n_on = 0, n_off = 0;
+    for (int i = 0; i < 4; i++) {
+        if ((p[i] == e || p[i] == e2) && n_on < 2) on[n_on++] = q[i];
+        else if (n_off < 2) off[n_off++] = q[i];
+    }
+    return n_on == 2 && n_off == 2 && ((on[0] == off[0] && on[1] == off[1]) || (on[0] == off[1] && on[1] == off[0]));
+}
 static void spread_xy(int *x, int *y, int n, const int a[4], const int pa[4], int textured) {
     int x0 = x[0], x1 = x[0], y0 = y[0], y1 = y[0];
     for (int i = 1; i < n; i++) {
@@ -143,8 +153,24 @@ static void spread_xy(int *x, int *y, int n, const int a[4], const int pa[4], in
      * screen wipe's two halves came apart along their seam) */
     const int whole_ok = upright || n == 3;
     const int whole_x = whole_ok && x0 <= a[0] && x1 >= a[2], whole_y = whole_ok && y0 <= a[1] && y1 >= a[3];
-    const int to_l = whole_x || (upright && x0 == a[0]), to_r = whole_x || (upright && (x1 == a[2] || x1 == a[2] - 1));
-    const int to_t = whole_y || (upright && y0 == a[1]), to_b = whole_y || (upright && (y1 == a[3] || y1 == a[3] - 1));
+    /* (an edge on the area's: an upright rectangle's, or a side of two corners exactly there, as Ark's veil, a column
+     * of trapezoids whose left sides are the frame's) */
+    int on_l = 0, on_r = 0, on_t = 0, on_b = 0;
+    for (int i = 0; i < n; i++) {
+        on_l += x[i] == a[0], on_r += x[i] == a[2] || x[i] == a[2] - 1;
+        on_t += y[i] == a[1], on_b += y[i] == a[3] || y[i] == a[3] - 1;
+    }
+    /* (such a side moved only where the quad's other two sides meeting it run along the other axis, as the veil's
+     * top and bottom: a slanted beam the effect clamps to the edge keeps its shape (Dragon Breath)) */
+    int ys_on[2] = {0, 0}, ys_off[2] = {0, 0}, xs_on[2] = {0, 0}, xs_off[2] = {0, 0};
+    const int flat_l = n == 4 && on_l == 2 && edge_pairs(x, y, a[0], a[0], ys_on, ys_off);
+    const int flat_r = n == 4 && on_r == 2 && (edge_pairs(x, y, a[2], a[2] - 1, ys_on, ys_off));
+    const int flat_t = n == 4 && on_t == 2 && edge_pairs(y, x, a[1], a[1], xs_on, xs_off);
+    const int flat_b = n == 4 && on_b == 2 && edge_pairs(y, x, a[3], a[3] - 1, xs_on, xs_off);
+    const int to_l = whole_x || ((upright || flat_l) && x0 == a[0]);
+    const int to_r = whole_x || ((upright || flat_r) && (x1 == a[2] || x1 == a[2] - 1));
+    const int to_t = whole_y || ((upright || flat_t) && y0 == a[1]);
+    const int to_b = whole_y || ((upright || flat_b) && (y1 == a[3] || y1 == a[3] - 1));
     if (to_l || to_r)
         for (int i = 0; i < n; i++) x[i] = to_l && x[i] == x0 ? pa[0] : to_r && x[i] == x1 ? pa[2] + 1 : x[i];
     if (to_t || to_b)
@@ -438,6 +464,29 @@ void psx_wide_margins_black(void) {
     }
 }
 
+/* a quad into the plane of the frame being drawn (psx_wide.h): the walk's own drawing area's frame, the source the
+ * frame at (src_x, src_y) */
+void psx_wide_grab4_now(int src_x, int src_y, const float s[8], const float d[8], int semi, int abr, int raw, int r,
+                        int g, int b) {
+    if (!psx_wide_on || !psx_wide_ops || !psx_wide_ops->grab4) return;
+    int x, y, w, h, ks = -1, kd = -1;
+    psx_gpu_draw_area(&x, &y, &w, &h);
+    for (int k = 0; k < WIDE_PLANES; k++) {
+        if (!plane[k].used) continue;
+        if (plane[k].x == x && plane[k].y == y) kd = k;
+        if (src_x >= plane[k].x && src_x < plane[k].x + plane[k].w && src_y >= plane[k].y && src_y < plane[k].y + plane[k].h) ks = k;
+    }
+    if (kd < 0 || ks < 0 || ks == kd) return;
+    float q[8], t[8];
+    const int top = (WIDE_H - plane[kd].h) / 2, stop = (WIDE_H - plane[ks].h) / 2;
+    for (int i = 0; i < 4; i++) {
+        q[2 * i] = d[2 * i] + WIDE_X, q[2 * i + 1] = d[2 * i + 1] + (float)top;
+        t[2 * i] = s[2 * i] + WIDE_X, t[2 * i + 1] = s[2 * i + 1] + (float)stop;
+    }
+    psx_wide_ops->grab4(ks, t, kd, q, semi, abr, raw, r, g, b);
+    plane[kd].drawn = tick;
+}
+
 /* ---- VRAM written outside the decoder ----------------------------------------------------------------------- */
 void psx_wide_fill(int x, int y, int w, int h, unsigned short c) {
     int r[4];
@@ -555,4 +604,51 @@ static void soft_grab(int ks, float sx0, float sy0, float sx1, float sy1, int kd
         }
     }
 }
-const PsxWideOps psx_wide_soft_ops = {soft_fill, soft_copy, soft_load, 0, 0, soft_grab};
+/* a textured triangle into plane kd from plane ks (affine, the pixel centres; a 15-bit texel as soft_grab's) */
+static void soft_tri(const unsigned short *src, unsigned short *dst, const float *d0, const float *d1, const float *d2,
+                     const float *s0, const float *s1, const float *s2, int semi, int abr, int raw, const int mod[3]) {
+    const float den = (d1[0] - d0[0]) * (d2[1] - d0[1]) - (d2[0] - d0[0]) * (d1[1] - d0[1]);
+    if (den == 0) return;
+    float fx0 = d0[0], fx1 = d0[0], fy0 = d0[1], fy1 = d0[1];
+    const float *dv[3] = {d0, d1, d2};
+    for (int i = 1; i < 3; i++) {
+        if (dv[i][0] < fx0) fx0 = dv[i][0];
+        if (dv[i][0] > fx1) fx1 = dv[i][0];
+        if (dv[i][1] < fy0) fy0 = dv[i][1];
+        if (dv[i][1] > fy1) fy1 = dv[i][1];
+    }
+    int x0 = (int)fx0, x1 = (int)fx1 + 1, y0 = (int)fy0, y1 = (int)fy1 + 1;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > WIDE_W) x1 = WIDE_W;
+    if (y1 > WIDE_H) y1 = WIDE_H;
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) {
+            const float fx = (float)x + 0.5f, fy = (float)y + 0.5f;
+            const float b1 = ((fx - d0[0]) * (d2[1] - d0[1]) - (d2[0] - d0[0]) * (fy - d0[1])) / den;
+            const float b2 = ((d1[0] - d0[0]) * (fy - d0[1]) - (fx - d0[0]) * (d1[1] - d0[1])) / den;
+            if (b1 < 0 || b2 < 0 || b1 + b2 > 1) continue;
+            const float b0 = 1 - b1 - b2;
+            const int sx = (int)(b0 * s0[0] + b1 * s1[0] + b2 * s2[0]), sy = (int)(b0 * s0[1] + b1 * s1[1] + b2 * s2[1]);
+            if (sx < 0 || sx >= WIDE_W || sy < 0 || sy >= WIDE_H) continue;
+            const unsigned short tx = src[sy * 1024 + sx];
+            if (!tx) continue;
+            unsigned short c = tx & 0x7FFF;
+            if (!raw) {
+                int o = 0;
+                for (int k = 0; k < 3; k++) {
+                    const int vv = ((c >> (5 * k)) & 31) * mod[k] / 128;
+                    o |= (vv > 31 ? 31 : vv) << (5 * k);
+                }
+                c = (unsigned short)o;
+            }
+            unsigned short *p = &dst[y * 1024 + x];
+            *p = (semi && (tx & 0x8000) ? soft_blend(*p, c, abr) : c) | (tx & 0x8000);
+        }
+}
+static void soft_grab4(int ks, const float s[8], int kd, const float d[8], int semi, int abr, int raw, int r, int g, int b) {
+    const int mod[3] = {r, g, b};
+    soft_tri(psx_wide_plane(ks), psx_wide_plane(kd), d, d + 2, d + 4, s, s + 2, s + 4, semi, abr, raw, mod);
+    soft_tri(psx_wide_plane(ks), psx_wide_plane(kd), d + 2, d + 6, d + 4, s + 2, s + 6, s + 4, semi, abr, raw, mod);
+}
+const PsxWideOps psx_wide_soft_ops = {soft_fill, soft_copy, soft_load, 0, 0, soft_grab, soft_grab4};

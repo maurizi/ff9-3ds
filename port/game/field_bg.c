@@ -177,7 +177,9 @@ static void bg_unit_relink(BgUnit *u) {
 
 /* gpu.c's walk at a marker: the run, the renderer's or drawn tile by tile in the walk's order */
 int port_world_marker(unsigned int *m); /* (world_faces.c: the world map's ground chains) */
+int port_wide_grid_marker(unsigned int *m); /* (wide_grid.c: a battle's screen grid carried past the frame) */
 void port_ot_marker(unsigned int *marker) {
+    if (port_wide_grid_marker(marker)) return;
     if (port_world_marker(marker)) return;
     if ((uintptr_t)marker - (uintptr_t)bg_units < sizeof bg_units) { /* a layer's unit */
         BgUnit *u = (BgUnit *)marker;
@@ -200,7 +202,8 @@ void port_ot_marker(unsigned int *marker) {
 }
 #else
 int port_world_marker(unsigned int *m); /* (world_faces.c: the world map's ground chains) */
-void port_ot_marker(unsigned int *marker) { (void)port_world_marker(marker); }
+int port_wide_grid_marker(unsigned int *m); /* (wide_grid.c) */
+void port_ot_marker(unsigned int *marker) { if (!port_wide_grid_marker(marker)) (void)port_world_marker(marker); }
 #endif
 
 void port_field_wide_sync(void), port_field_wide_mask(void), port_field_wide_actors(void); /* (field_wide.c) */

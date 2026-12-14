@@ -243,3 +243,10 @@ src/main/event.c |         g_evtActor->flags &= ~EVT_OBJ_SCRIPT_BITS; |         
 src/main/event.c |         g_evtActor->flags |= evt_getArg8_inline() & EVT_OBJ_SCRIPT_BITS; |         g_evtActor->flags |= port_wide_cflag(g_evtActor, evt_getArg8_inline()) & EVT_OBJ_SCRIPT_BITS; | 1
 # Widescreen: the screen wipe (two turned halves over a circle round the frame's centre) reaching the wide view's corners.
 src/main/fade.c |     radius = SquareRoot0(hw * hw + hh * hh); |     radius = SquareRoot0(hw * hw + hh * hh); { extern int psx_wide_on; if (psx_wide_on) radius = SquareRoot0((hw + 40) * (hw + 40) + (hh + 11) * (hh + 11)); } | 1
+# Widescreen battles: Phoenix's glow (a fan copying the screen onto itself round its centre, 4 rings of 0x29: past the
+# PS1's edges by 4) reaching the wide view's edges the same way while wide, so the margins glow with the rest.
+src/fxmod/fx_0d3/fx_0d3.c | fxm_drawRadialScreenGrid(2, 0xA0, 0x78, 0x10, 4, 0x29, | fxm_drawRadialScreenGrid(2, 0xA0, 0x78, 0x10, 4, ({ extern int psx_wide_on; psx_wide_on ? 0x33 : 0x29; }), | 1
+# Widescreen battles: the ripple grid (rows of gradient quads across the screen, waved: Phoenix's glow bands) laid out
+# across the wide view, x -40 to 360, while wide.
+src/ovl_0b/btlfx.c | poly->x0 = poly->x2 = (col * 0x140) / cols; | { extern int psx_wide_on; poly->x0 = poly->x2 = psx_wide_on ? -40 + col * 400 / cols : (col * 0x140) / cols; } | 1
+src/ovl_0b/btlfx.c | poly->x1 = poly->x3 = ((col + 1) * 0x140) / cols; | { extern int psx_wide_on; poly->x1 = poly->x3 = psx_wide_on ? -40 + (col + 1) * 400 / cols : ((col + 1) * 0x140) / cols; } | 1
