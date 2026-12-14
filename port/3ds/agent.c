@@ -678,6 +678,29 @@ const char *ctr_agent_start(void) {
                 continue;
             }
         }
+        { /* GET PATH: a file of the card to the PC (the game's log, or the one before it: hwrun.py get), as "SIZE n" and its
+           * bytes (n -1: no such file). Then this one waits for the next job, as after a job. */
+            char path[160];
+            if (sscanf(line, "GET %150s", path) == 1 && !strncmp(path, "sdmc:/", 6)) {
+                FILE *f = fopen(path, "rb");
+                long n = -1;
+                if (f && !fseek(f, 0, SEEK_END)) n = ftell(f), fseek(f, 0, SEEK_SET);
+                char hdr[32];
+                const int k = snprintf(hdr, sizeof hdr, "SIZE %ld\n", n);
+                send_all(hdr, (size_t)k);
+                static char buf[16384];
+                size_t got;
+                if (f && n > 0)
+                    while ((got = fread(buf, 1, sizeof buf, f)) > 0)
+                        if (send_all(buf, got) < 0) break;
+                if (f) fclose(f);
+                printf("\nsent %s (%ld bytes)\n", path, n);
+                shutdown(sock, SHUT_WR);
+                for (int i = 0; i < 30; i++) gspWaitForVBlank();
+                net_close();
+                continue;
+            }
+        }
         if (sscanf(line, "JOB %31s %u", job.id, &len) != 2 || len > 256 * 1024) continue;
         char *text = malloc(len + 1);
         unsigned got = 0;

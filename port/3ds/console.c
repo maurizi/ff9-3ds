@@ -69,6 +69,9 @@ static void log_append(const char *text, int n, int now) {
 }
 
 void ctr_console_init(void) {
+    /* (the run before's log kept beside it: a player's, when the test agent (this build) is started next) */
+    remove("sdmc:/3ds/" FF9_SD_NAME "/log.prev.txt");
+    rename("sdmc:/3ds/" FF9_SD_NAME "/log.txt", "sdmc:/3ds/" FF9_SD_NAME "/log.prev.txt");
     logfile = fopen("sdmc:/3ds/" FF9_SD_NAME "/log.txt", "w");
     if (logfile) setvbuf(logfile, NULL, _IOFBF, 16 << 10);
     LightLock_Init(&pend_lock);

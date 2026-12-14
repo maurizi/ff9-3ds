@@ -40,6 +40,13 @@ a job"). From then on the console is not touched:
 | `status.json` | `status`: `done`, `fatal` (port_fatal: the reason is in the log), `hang`, `refused` (a bad job: `reason`), `lost` (the connection ended: a crash or power) |
 | `job.txt` | the job as sent |
 
+## The game's log from the card
+
+`tools/hwrun.py get [PATH] --out FILE` fetches a file of the console's card over the harness (default
+`sdmc:/3ds/ff9/log.txt`). The game keeps the log of the run before as `log.prev.txt`: after playing the player build,
+starting the agent (the same program) no longer overwrites what the play wrote. `get sdmc:/3ds/ff9/log.prev.txt` is
+that play's log.
+
 ## A job's options
 
 - `--scenario NAME|FILE`: a fixture of `tests/scenarios/` (docs/scenario-testing.md), sent as text: nothing to copy to

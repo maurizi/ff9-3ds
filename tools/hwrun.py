@@ -8,6 +8,7 @@ docs/hardware-harness.md.
                                             queue a job, wait for it, write OUT/log.txt, OUT/top_f*.png, OUT/top.mp4
   tools/hwrun.py quit                       the console back to its launcher
   tools/hwrun.py status                     the console last heard of, the queue
+  tools/hwrun.py get [PATH] --out FILE      a file of the console's card here (the game's log; log.prev.txt: the run before)
   tools/hwrun.py decode capture.bin --out DIR   frames the console kept on its card (no connection at a job's end)
   tools/hwrun.py sim                        a stand-in for the console (the protocol, without one)
 
@@ -301,6 +302,26 @@ def handle(conn, addr, st):
                     pass
                 log(f'put {job["put"]} -> {job["path"]}: {reply[-80:]!r}')
                 return
+            if job.get('get'):  # (a file of the console's card: the game's log)
+                conn.sendall(f'GET {job["get"]}\n'.encode())
+                conn.settimeout(60)
+                hdr = b''
+                while not hdr.endswith(b'\n') and len(hdr) < 64:
+                    d = conn.recv(1)
+                    if not d:
+                        break
+                    hdr += d
+                n = int(hdr.split()[1]) if hdr.startswith(b'SIZE ') else -1
+                data = recv_exact(conn, n) if n > 0 else (b'' if n == 0 else None)
+                tmp = job['out'] + '.tmp'
+                if data is None:
+                    open(job['out'] + '.missing', 'w').close()
+                else:
+                    with open(tmp, 'wb') as f:
+                        f.write(data)
+                    os.replace(tmp, job['out'])
+                log(f'get {job["get"]} -> {job["out"]}: {n} bytes')
+                return
             out = job['out']
             text = job['text'].encode()
             try:
@@ -470,6 +491,32 @@ def cmd_update(args):
     return 0
 
 
+def cmd_get(args):
+    """A file of the console's card to this PC (the game's log: sdmc:/3ds/ff9/log.txt, or log.prev.txt, the run's before)."""
+    st = State(args.state)
+    out = os.path.abspath(args.out)
+    for p in (out, out + '.missing'):
+        if os.path.exists(p):
+            os.remove(p)
+    server_note(st)
+    queued = enqueue(st, {'id': 'get', 'get': args.path, 'out': out})
+    print(f'hwrun: {args.path} queued', flush=True)
+    deadline = time.time() + args.timeout
+    while not os.path.exists(out) and not os.path.exists(out + '.missing'):
+        if time.time() > deadline:
+            if os.path.exists(queued):
+                os.remove(queued)
+            print('hwrun: timed out', file=sys.stderr)
+            return 2
+        time.sleep(0.5)
+    if os.path.exists(out + '.missing'):
+        os.remove(out + '.missing')
+        print(f'hwrun: no {args.path} on the card', file=sys.stderr)
+        return 1
+    print(f'hwrun: {args.path} -> {out} ({os.path.getsize(out)} bytes)')
+    return 0
+
+
 def cmd_status(args):
     st = State(args.state)
     s, c = st.read('serve.json'), st.read('console.json')
@@ -600,6 +647,10 @@ def main():
     p = sub.add_parser('update')
     p.add_argument('file', nargs='?', default='build/ff9-agent.3dsx')
     p.add_argument('--path', default='sdmc:/3ds/ff9-agent.3dsx')
+    p = sub.add_parser('get')
+    p.add_argument('path', nargs='?', default='sdmc:/3ds/ff9/log.txt')
+    p.add_argument('--out', required=True)
+    p.add_argument('--timeout', type=float, default=120)
     sub.add_parser('status')
     p = sub.add_parser('decode')
     p.add_argument('file')
@@ -609,7 +660,7 @@ def main():
     p.add_argument('--port', type=int, default=PORT)
     p.add_argument('--jobs', type=int, default=0, help='stop after this many (0: until quit)')
     args = ap.parse_args()
-    return {'serve': cmd_serve, 'run': cmd_run, 'quit': cmd_quit, 'update': cmd_update, 'status': cmd_status, 'decode': cmd_decode,
+    return {'serve': cmd_serve, 'run': cmd_run, 'quit': cmd_quit, 'update': cmd_update, 'status': cmd_status, 'get': cmd_get, 'decode': cmd_decode,
             'sim': cmd_sim}[args.cmd](args)
 
 
