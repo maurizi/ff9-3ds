@@ -4,10 +4,12 @@
  * back over the one being drawn as a grid of 15-bit quads, turned, scaled and waved (Phoenix's ripple and glow, zoom
  * and feedback blurs). Its source is the PS1's 320 columns: a grid over the whole of them ends at their edges, and
  * wide, the margins beyond show what was drawn before it, a straight-edged box where the grid's picture stops.
- * While wide, a grid whose texels span the whole frame is carried on past it: 40 texels a side, 12 above and below,
- * in cells of the grid's own rows and columns, each corner through the grid's transform and vertex function as the
+ * While wide, a grid whose texels span the whole frame (to within a few texels) is carried on past it, upright or
+ * turned: up to 40 texels a side and the plane's rows above and below, in cells of the grid's own rows and columns, each corner through the grid's transform and vertex function as the
  * game's corners go, sampling the shown frame's wide plane (psx_wide_grab4_now). The cells are drawn where the
  * grid's are in the ordering table: a marker linked at its entry (gpu.c's port markers), whose cells the walk draws.
+ * The grid's own cells are drawn from the plane too (wide.c grab_clip: psx_wide_grid_owns), the same rasterizer on
+ * both sides of the seam between them.
  */
 #include "psyq_port.h"
 #include "ovl_0b.h"
@@ -78,12 +80,12 @@ void o0b_btlfx_drawScreenGrid(u32 otz, s32 centerX, s32 centerY, s32 cellW, s32 
     o0b_btlfx_drawScreenGrid_game(otz, centerX, centerY, cellW, cellH, cols, rows, ofsX, ofsY, rot, scale, color, abr, vertexFn);
     if (!psx_wide_on || otz >= OT_LEN || cellW <= 0 || cellH <= 0 || cols <= 0 || rows <= 0) return;
     const RECT *disp = &g_btlfxEnv->dispEnv->disp;
-    /* (the grid's texels: the frame's x0..x1, y0..y1. Only one over the whole frame is carried on) */
+    /* (the grid's texels: the frame's x0..x1, y0..y1. Only one over the whole frame is carried on, or within a few
+     * texels of it: Madeen's zoom blur takes 6..314 x 2..222, scaled up past the frame's edges) */
     const int x0 = centerX - ofsX * cellW, x1 = x0 + cols * cellW, y0 = centerY - ofsY * cellH, y1 = y0 + rows * cellH;
-    const int whole_x = x0 <= 0 && x1 >= disp->w, whole_y = y0 <= 0 && y1 >= disp->h;
+    enum { NEAR = 16 };
+    const int whole_x = x0 <= NEAR && x1 >= disp->w - NEAR, whole_y = y0 <= NEAR && y1 >= disp->h - NEAR;
     if (!whole_x && !whole_y) return;
-    /* (an upright grid's quads are carried on by wide.c's grab_margins, quad by quad: only a turned or waved one here) */
-    if (!vertexFn && !rot->vx && !rot->vy && !rot->vz) return;
     const int buf = g_gameState->gameData->drawBuf & 1;
     long VSync(long);
     if (grid_frame[buf] != VSync(-1)) grid_frame[buf] = VSync(-1), grid_n[buf] = 0;
@@ -95,12 +97,14 @@ void o0b_btlfx_drawScreenGrid(u32 otz, s32 centerX, s32 centerY, s32 cellW, s32 
     gr->r = col.r, gr->g = col.g, gr->b = col.b;
     /* (the lattice: the grid's lines, and beyond them the margins' (one cell each way)) */
     int xs[40], ys[40], nx = 0, ny = 0;
-    if (whole_x) xs[nx++] = x0 - EXT_X;
+    /* (as far as the source's plane reaches: 40 columns a side, (240 - h) / 2 rows) */
+    const int mx = EXT_X, my = (240 - disp->h) / 2 < EXT_Y ? (240 - disp->h) / 2 : EXT_Y;
+    if (whole_x && x0 > -mx) xs[nx++] = x0 - EXT_X < -mx ? -mx : x0 - EXT_X;
     for (int i = 0; i <= cols && nx < 38; i++) xs[nx++] = x0 + i * cellW;
-    if (whole_x) xs[nx++] = x1 + EXT_X;
-    if (whole_y) ys[ny++] = y0 - EXT_Y;
+    if (whole_x && x1 < disp->w + mx) xs[nx++] = x1 + EXT_X > disp->w + mx ? disp->w + mx : x1 + EXT_X;
+    if (whole_y && y0 > -my) ys[ny++] = y0 - EXT_Y < -my ? -my : y0 - EXT_Y;
     for (int j = 0; j <= rows && ny < 38; j++) ys[ny++] = y0 + j * cellH;
-    if (whole_y) ys[ny++] = y1 + EXT_Y;
+    if (whole_y && y1 < disp->h + my) ys[ny++] = y1 + EXT_Y > disp->h + my ? disp->h + my : y1 + EXT_Y;
     long ox, oy;
     ReadGeomOffset(&ox, &oy);
     SetGeomOffset(centerX, centerY);

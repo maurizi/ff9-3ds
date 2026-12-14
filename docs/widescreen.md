@@ -148,9 +148,37 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   it (below a battle's 218 lines, rows that aren't the picture): the PS1's drawing area cut them, the plane's doesn't.
   An upright grab quad is now drawn clipped to the part of it whose texels lie in its frame (wide.c grab_clip):
   Doomsday's frames with a strip on the host 20 -> 8, the rest the zoom's own content (the PS1's ghosted panels,
-  carried below). Left: in summons whose own scenery doesn't reach the 11 lines above and below the PS1's 218
-  (Atomos's backdrop, Doomsday's washes over black: a grey band), those lines show it: a bug, being fixed. Decided
-  2026-12-14: battles keep their full 240 lines (not letterboxed to 218), and those lines are to be drawn right.
+  carried below). Decided 2026-12-14: battles keep their full 240 lines (not letterboxed to 218), and the 11 lines
+  above and below are drawn right.
+- 2026-12-14: those 11 lines (and the side margins' last seams), each case traced to its primitives on the host:
+  - A grab polygon (15-bit, sampling a frame) is cut on each axis where its texture coordinate follows its screen
+    coordinate on that axis alone: upright quads, and sheared ones (Phoenix's heat haze sampled frame rows 196-224: a
+    grey and black bar below the frame); triangles too. The parts cut away, as far as the source's plane reaches, are
+    drawn from that plane a PS1 triangle at a time (wide.c grab_rest, PsxWideOps.grab4: opaque grabs too on the
+    3DS). A turned one sampling past its frame, which no rectangle cuts, is drawn whole from the plane.
+  - A grab polygon wholly outside the PS1's drawing area is not drawn: the PS1 drew none of it, and its neighbours
+    reaching the edge carry the picture on (a grid's row below the 218 lines went over them again: an additive white
+    strip, s046).
+  - The host's grab ops ignored the GPU's mask bits: Atomos sets set_mask, so its feedback copy blends additively in
+    the frame (each pixel written gets bit 15) and was an opaque, fading copy in the margins (a black top band).
+    They honour set_mask/check_mask, as the 3DS's did.
+  - An untextured upright rectangle reaching past the area's edge is spread too, not only one ending on it (s191's
+    flash: tiles laid out over 220 lines, a grey band under them).
+  - wide_grid.c carries on upright grids as well as turned ones, and grids within 16 texels of the whole frame
+    (Madeen's zoom blur takes 6..314 x 2..222, scaled up: its margins were left with the frame before, a turned box
+    outline). Its lattice stops at what the source plane holds. The grid's own cells are drawn from the plane too,
+    the rasterizer its extension cells use (else a dashed line along the seam between them: s191).
+  - A large textured rectangle (64+ each way) crossing the area's top or bottom edge and ending inside the margin is
+    drawn as a quad stretched to the plane's edge (Madeen's smoke ends at row 224: a dark band in the last 4 lines).
+  Host, 156 spells, a stricter detector (a step or line in the margins' rows and columns against the frame's own
+  row-to-row change; the host's HP panel and menus masked, as the 3DS draws them on their own layer), every
+  high-scoring frame looked at: none left but scenery ending (Ark's corridor) and the two below. Azahar (the 3DS's
+  direct path), s191, Madeen, Doomsday, s046, Phoenix, Atomos: the same detector's frames all clean. Old 3DS,
+  Phoenix's heaviest beats, ms: 2517 / 2431 / 2337 sharp, 2752 / 2531 / 2492 wide (as before these changes).
+  Open: Ark's Earth picture (s064, the planet shot) is 384 pixels wide and pans; at 400 one side shows 17-26
+  columns of black. Its art ends there: covering them means zooming it or stretching its edge, not decided.
+  Open: Phoenix's turned ring feedback (around frame 1860) leaves small dark wedges in the plane's outer corners,
+  where the turn reaches past the 40 columns the source plane holds beyond the frame.
 - 2026-12-13: the encounter swirl (swirl_update, boosters.c's wrapper) copies the frame on screen into the next and
   turns it over the PS1's 320 columns; the copy carried the margins along unturned, the world map frozen beside it
   (and blocky sky from its blur). While it runs wide every plane's margins are black (psx_wide_margins_black): it ends

@@ -167,10 +167,12 @@ static void spread_xy(int *x, int *y, int n, const int a[4], const int pa[4], in
     const int flat_r = n == 4 && on_r == 2 && (edge_pairs(x, y, a[2], a[2] - 1, ys_on, ys_off));
     const int flat_t = n == 4 && on_t == 2 && edge_pairs(y, x, a[1], a[1], xs_on, xs_off);
     const int flat_b = n == 4 && on_b == 2 && edge_pairs(y, x, a[3], a[3] - 1, xs_on, xs_off);
-    const int to_l = whole_x || ((upright || flat_l) && x0 == a[0]);
-    const int to_r = whole_x || ((upright || flat_r) && (x1 == a[2] || x1 == a[2] - 1));
-    const int to_t = whole_y || ((upright || flat_t) && y0 == a[1]);
-    const int to_b = whole_y || ((upright || flat_b) && (y1 == a[3] || y1 == a[3] - 1));
+    /* (an upright rectangle reaching the edge or past it, too: a flash's grid of tiles laid out over 220 lines, the
+     * battle's area 218) */
+    const int to_l = whole_x || (upright && x0 <= a[0] && x1 > a[0]) || (flat_l && x0 == a[0]);
+    const int to_r = whole_x || (upright && x1 >= a[2] - 1 && x0 < a[2] - 1) || (flat_r && (x1 == a[2] || x1 == a[2] - 1));
+    const int to_t = whole_y || (upright && y0 <= a[1] && y1 > a[1]) || (flat_t && y0 == a[1]);
+    const int to_b = whole_y || (upright && y1 >= a[3] - 1 && y0 < a[3] - 1) || (flat_b && (y1 == a[3] || y1 == a[3] - 1));
     if (to_l || to_r)
         for (int i = 0; i < n; i++) x[i] = to_l && x[i] == x0 ? pa[0] : to_r && x[i] == x1 ? pa[2] + 1 : x[i];
     if (to_t || to_b)
@@ -268,15 +270,148 @@ static void direct_areas(int fa[4], int pa[4]) {
 }
 
 
-/* A grab's quad drawn wide (an upright 15-bit quad sampling a frame): the rectangle of it whose texels lie in that
- * frame, in the coordinates its corners are in. Zoomed out, a grab's quads reach past the frame, and their parts
- * there sample VRAM past it: below a battle's 218 lines, rows that aren't the picture (a strip of junk along the
- * bottom margin, Doomsday's blur). The PS1's drawing area cut them; wide, the area is the plane's. 0: not such a
- * quad. */
+/* A grab's polygon drawn wide (a 15-bit one sampling a frame): the rectangle of it whose texels lie in that frame,
+ * in the coordinates its corners are in. Zoomed out or shifted, a grab's polygons reach past the frame, and their
+ * parts there sample VRAM past it: below a battle's 218 lines, rows that aren't the picture (a strip of junk along
+ * the bottom margin: Doomsday's blur, Phoenix's heat haze). The PS1's drawing area cut them; wide, the area is the
+ * plane's. An axis is cut where the polygon's texture coordinate on it follows its screen coordinate on it alone
+ * (u of x, v of y: upright quads, and sheared ones such as Phoenix's); on an axis where it doesn't, its texels must
+ * all lie in the frame. 0: nothing to cut, or a polygon this can't cut (drawn as it is). */
+typedef struct { float x, y, s, t; } CVtx; /* (a polygon's corner: where, and its texel in its source's plane) */
+static struct { int ok, k, n, p[4], c[4]; CVtx v[4]; } rest; /* (grab_clip's: grab_rest's) */
 static int grab_clip(const Gp0Mode *m, const Gp0Vtx *v, int n, int c[4]) {
-    if (n != 4 || !m->textured || m->depth != 2) return 0;
+    if ((n != 4 && n != 3) || !m->textured || m->depth != 2) return 0;
+    int u0 = v[0].u, v0 = v[0].v;
+    for (int i = 1; i < n; i++) {
+        if (v[i].u < u0) u0 = v[i].u;
+        if (v[i].v < v0) v0 = v[i].v;
+    }
+    const int X = m->tx + u0, Y = m->ty + v0;
+    int k = 0;
+    for (; k < WIDE_PLANES; k++)
+        if (plane[k].used && X >= plane[k].x && X < plane[k].x + plane[k].w && Y >= plane[k].y && Y < plane[k].y + plane[k].h) break;
+    if (k == WIDE_PLANES) return 0;
+    const int top = (WIDE_H - plane[k].h) / 2;
+    float lo[2], hi[2], plo[2], phi[2], tr[2][4];
+    int cut = 0, whole = 0;
+    extern const unsigned int *psx_gpu_packet;
+    const int owned = psx_wide_grid_owns(psx_gpu_packet);
+    for (int ax = 0; ax < 2; ax++) {
+        float p[4];
+        for (int i = 0; i < n; i++) {
+            p[i] = (float)(ax ? v[i].y : v[i].x);
+            tr[ax][i] = ax ? (float)(m->ty + v[i].v - plane[k].y) : (float)(m->tx + v[i].u - plane[k].x); /* (frame's) */
+        }
+        int a = 0, b = 0;
+        for (int i = 1; i < n; i++) {
+            if (p[i] < p[a]) a = i;
+            if (p[i] > p[b]) b = i;
+        }
+        if (p[a] == p[b]) return 0;
+        const float fw = (float)(ax ? plane[k].h : plane[k].w), gm = (float)(ax ? top : WIDE_X);
+        const float slope = (tr[ax][b] - tr[ax][a]) / (p[b] - p[a]);
+        float tmin = tr[ax][0], tmax = tr[ax][0];
+        int affine = 1;
+        for (int i = 0; i < n; i++) {
+            const float e = tr[ax][i] - (tr[ax][a] + slope * (p[i] - p[a]));
+            if (e > 1.0f || e < -1.0f) affine = 0;
+            if (tr[ax][i] < tmin) tmin = tr[ax][i];
+            if (tr[ax][i] > tmax) tmax = tr[ax][i];
+        }
+        lo[ax] = plo[ax] = p[a], hi[ax] = phi[ax] = p[b];
+        /* (a cell of a grid wide_grid.c carries on: drawn as its cells beyond are, from the plane, the same rasterizer
+         * on both sides of their seam (else a dashed line along the grid's edge); cut to the plane's texels as below) */
+        if (owned) whole = 1;
+        if (owned ? tmin >= -gm && tmax <= fw + gm : tmin >= 0 && tmax <= fw) continue; /* (nothing to cut) */
+        if (!affine || slope == 0) { /* (turned: no rectangle to cut it to. Drawn whole from the plane, if all of it
+                                      * lies there: a turned grid's cells reaching the rows below a battle's 218) */
+            if (tmin < -gm || tmax > fw + gm) return 0;
+            whole = 1;
+            continue;
+        }
+        const float f[2] = {0, fw}, g[2] = {-gm, fw + gm};
+        float e0 = p[a] + (f[0] - tr[ax][a]) / slope, e1 = p[a] + (f[1] - tr[ax][a]) / slope;
+        if (e0 > e1) { const float t = e0; e0 = e1, e1 = t; }
+        if (e0 > lo[ax]) lo[ax] = e0;
+        if (e1 < hi[ax]) hi[ax] = e1;
+        e0 = p[a] + (g[0] - tr[ax][a]) / slope, e1 = p[a] + (g[1] - tr[ax][a]) / slope;
+        if (e0 > e1) { const float t = e0; e0 = e1, e1 = t; }
+        if (e0 > plo[ax]) plo[ax] = e0;
+        if (e1 < phi[ax]) phi[ax] = e1;
+        cut = 1;
+    }
+    if (!cut && !whole) return 0;
+    if (whole && (!psx_wide_ops || !psx_wide_ops->grab4)) return 0;
+    c[0] = (int)lo[0], c[1] = (int)lo[1], c[2] = (int)hi[0] - 1, c[3] = (int)hi[1] - 1; /* (inclusive, as an area) */
+    if (whole) c[0] = (int)plo[0], c[2] = c[0] - 1; /* (none of it from the frame) */
+    /* (and the rest of it, as far as the source's plane reaches: drawn from there, as the frame's own part from the
+     * frame: a feedback blur's zoomed-out picture carried on into the margins, not left with the frame before's) */
+    rest.ok = 0;
+    if (!psx_wide_ops || !psx_wide_ops->grab4) return 1;
+    rest.ok = 1, rest.k = k, rest.n = n;
+    rest.p[0] = (int)plo[0], rest.p[1] = (int)plo[1], rest.p[2] = (int)phi[0], rest.p[3] = (int)phi[1];
+    rest.c[0] = c[0], rest.c[1] = c[1], rest.c[2] = c[2] + 1, rest.c[3] = c[3] + 1;
+    for (int i = 0; i < n; i++)
+        rest.v[i] = (CVtx){(float)v[i].x, (float)v[i].y, tr[0][i] + WIDE_X, tr[1][i] + (float)top};
+    return 1;
+}
+/* a convex polygon's part on one side of x (ax 0) or y (ax 1) = e: keep >= e (ge) or < e */
+static int clip_side(const CVtx *in, int n, CVtx *out, int ax, float e, int ge) {
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        const CVtx *a = &in[i], *b = &in[(i + 1) % n];
+        const float da = (ax ? a->y : a->x) - e, db = (ax ? b->y : b->x) - e;
+        const int ia = ge ? da >= 0 : da < 0, ib = ge ? db >= 0 : db < 0;
+        if (ia) out[m++] = *a;
+        if (ia != ib) {
+            const float t = da / (da - db);
+            out[m++] = (CVtx){a->x + (b->x - a->x) * t, a->y + (b->y - a->y) * t, a->s + (b->s - a->s) * t, a->t + (b->t - a->t) * t};
+        }
+    }
+    return m;
+}
+/* the polygon's parts outside its frame-sampling rectangle and inside its plane-sampling one, from the plane: up to
+ * four strips round the first (left, right full height; top, bottom between), each of the PS1's triangles of it cut
+ * to them (its texels as the PS1 maps them, a triangle at a time). kd the plane drawn into */
+static void grab_rest(const Gp0Mode *m, int kd, int r, int g, int b) {
+    if (!rest.ok) return;
+    const int *P = rest.p, *C = rest.c;
+    const int s[4][4] = {{P[0], P[1], C[0], P[3]}, {C[2], P[1], P[2], P[3]}, {C[0], P[1], C[2], C[1]}, {C[0], C[3], C[2], P[3]}};
+    static const int tri[2][3] = {{0, 1, 2}, {1, 3, 2}};
+    static float S[8 * 64], D[8 * 64];
+    int q = 0;
+    for (int i = 0; i < 4; i++) {
+        int x0 = s[i][0], y0 = s[i][1], x1 = s[i][2], y1 = s[i][3];
+        if (x0 < P[0]) x0 = P[0];
+        if (x1 > P[2]) x1 = P[2];
+        if (y0 < P[1]) y0 = P[1];
+        if (y1 > P[3]) y1 = P[3];
+        if (x1 <= x0 || y1 <= y0) continue;
+        for (int t = 0; t < (rest.n == 4 ? 2 : 1); t++) {
+            CVtx a[8], z[8];
+            int k = 3;
+            for (int j = 0; j < 3; j++) a[j] = rest.v[tri[t][j]];
+            k = clip_side(a, k, z, 0, (float)x0, 1), k = clip_side(z, k, a, 0, (float)x1, 0);
+            k = clip_side(a, k, z, 1, (float)y0, 1), k = clip_side(z, k, a, 1, (float)y1, 0);
+            for (int j = 1; j + 1 < k && q < 64; j++, q++) { /* (a fan, each triangle a quad with its last corner twice) */
+                const CVtx *w[4] = {&a[0], &a[j], &a[j + 1], &a[j + 1]};
+                for (int h = 0; h < 4; h++)
+                    S[8 * q + 2 * h] = w[h]->s, S[8 * q + 2 * h + 1] = w[h]->t, D[8 * q + 2 * h] = w[h]->x, D[8 * q + 2 * h + 1] = w[h]->y;
+            }
+        }
+    }
+    if (!q) return;
+    psx_wide_ops->grab4(rest.k, S, kd, D, q, m->semi, m->abr, m->raw, r, g, b);
+    plane[kd].drawn = tick;
+}
+/* a grab's polygon wholly outside the PS1's drawing area fa (ends exclusive): the PS1 drew none of it, and the
+ * polygons reaching the area's edge carry the picture on past it (grab_margins, grab_rest). Drawn too, it went over
+ * theirs twice (a grid's row below a battle's 218 lines: an additive white strip). Not a turned grid's cell
+ * wide_grid.c carries on (its cells beyond the grid's own are drawn there, not by its neighbours here) */
+static int grab_beyond(const Gp0Mode *m, const Gp0Vtx *v, int n, const int fa[4]) {
+    if ((n != 4 && n != 3) || !m->textured || m->depth != 2) return 0;
     int xa = v[0].x, xb = v[0].x, ya = v[0].y, yb = v[0].y, u0 = v[0].u, v0 = v[0].v;
-    for (int i = 1; i < 4; i++) {
+    for (int i = 1; i < n; i++) {
         if (v[i].x < xa) xa = v[i].x;
         if (v[i].x > xb) xb = v[i].x;
         if (v[i].y < ya) ya = v[i].y;
@@ -284,33 +419,14 @@ static int grab_clip(const Gp0Mode *m, const Gp0Vtx *v, int n, int c[4]) {
         if (v[i].u < u0) u0 = v[i].u;
         if (v[i].v < v0) v0 = v[i].v;
     }
-    if (xa == xb || ya == yb) return 0;
-    int ua = -1, ub = -1, va = -1, vb = -1;
-    for (int i = 0; i < 4; i++) {
-        if ((v[i].x != xa && v[i].x != xb) || (v[i].y != ya && v[i].y != yb)) return 0;
-        if (v[i].x == xa) ua = v[i].u; else ub = v[i].u;
-        if (v[i].y == ya) va = v[i].v; else vb = v[i].v;
-    }
+    if (xb > fa[0] && xa < fa[2] && yb > fa[1] && ya < fa[3]) return 0;
     const int X = m->tx + u0, Y = m->ty + v0;
     int k = 0;
     for (; k < WIDE_PLANES; k++)
         if (plane[k].used && X >= plane[k].x && X < plane[k].x + plane[k].w && Y >= plane[k].y && Y < plane[k].y + plane[k].h) break;
     if (k == WIDE_PLANES) return 0;
-    /* (the frame's texels in the quad's: x where u (from ua at xa to ub at xb) is in the frame's columns, y likewise) */
-    const float fu0 = (float)(plane[k].x - m->tx), fu1 = (float)(plane[k].x + plane[k].w - m->tx);
-    const float fv0 = (float)(plane[k].y - m->ty), fv1 = (float)(plane[k].y + plane[k].h - m->ty);
-    float lo[2] = {(float)xa, (float)ya}, hi[2] = {(float)xb + 1, (float)yb + 1};
-    const float a0[2] = {(float)ua, (float)va}, a1[2] = {(float)ub, (float)vb}, f0[2] = {fu0, fv0}, f1[2] = {fu1, fv1};
-    const float p0[2] = {(float)xa, (float)ya}, p1[2] = {(float)xb, (float)yb};
-    for (int ax = 0; ax < 2; ax++) {
-        if (a1[ax] == a0[ax]) continue;
-        const float t0 = (f0[ax] - a0[ax]) / (a1[ax] - a0[ax]), t1 = (f1[ax] - a0[ax]) / (a1[ax] - a0[ax]);
-        const float e0 = p0[ax] + (p1[ax] - p0[ax]) * (t0 < t1 ? t0 : t1), e1 = p0[ax] + (p1[ax] - p0[ax]) * (t0 < t1 ? t1 : t0);
-        if (e0 > lo[ax]) lo[ax] = e0;
-        if (e1 < hi[ax]) hi[ax] = e1;
-    }
-    c[0] = (int)lo[0], c[1] = (int)lo[1], c[2] = (int)hi[0] - 1, c[3] = (int)hi[1] - 1; /* (inclusive, as an area) */
-    return 1;
+    extern const unsigned int *psx_gpu_packet;
+    return !psx_wide_grid_owns(psx_gpu_packet);
 }
 /* the drawing area narrowed to c (inclusive) for a primitive, and back */
 static Gp0State clip_saved;
@@ -330,9 +446,15 @@ static void w_poly(const Gp0Mode *m, const Gp0Vtx *v, int n) {
         Gp0Vtx t[4];
         if (psx_wide_pass && n <= 4 && (!m->textured || (n == 4 && m->depth != 2))) spread_direct(t, v, n, m->textured), v = t;
         int c[4];
+        if (psx_wide_pass && n >= 3) {
+            int fa[4], pa[4];
+            direct_areas(fa, pa);
+            if (grab_beyond(m, v, n, fa)) return;
+        }
         if (psx_wide_pass && grab_clip(m, v, n, c)) { /* (a grab's quad: its parts sampling past its frame cut) */
             if (clip_begin(c)) inner->poly(m, v, n);
             clip_end();
+            grab_rest(m, psx_wide_pass - 1, v[0].r, v[0].g, v[0].b); /* (and those, from the plane) */
         } else
             inner->poly(m, v, n);
         if (psx_wide_pass && n == 4 && m->textured && m->depth == 2) {
@@ -347,12 +469,18 @@ static void w_poly(const Gp0Mode *m, const Gp0Vtx *v, int n) {
     if (k < 0) return;
     Gp0Vtx t[4];
     for (int i = 0; i < n; i++) t[i] = v[i], t[i].x += cache.dx, t[i].y += cache.dy;
+    {
+        const Gp0State *st = &gp0_state;
+        const int fa[4] = {st->area_x0 + cache.dx, st->area_y0 + cache.dy, st->area_x1 + 1 + cache.dx, st->area_y1 + 1 + cache.dy};
+        if (grab_beyond(m, t, n, fa)) return;
+    }
     pass_begin(k);
     spread(t, n, m);
     int c[4];
     if (grab_clip(m, t, n, c)) { /* (a grab's quad: its parts sampling past its frame cut) */
         if (clip_begin(c)) inner->poly(m, t, n);
         clip_end();
+        grab_rest(m, k, t[0].r, t[0].g, t[0].b); /* (and those, from the plane) */
     } else
         inner->poly(m, t, n);
     pass_end();
@@ -374,6 +502,23 @@ static void w_line(const Gp0Mode *m, const Gp0Vtx *a, const Gp0Vtx *b) {
     inner->line(m, &t[0], &t[1]);
     pass_end();
 }
+/* A large textured rectangle (a sprite: an effect's smoke or veil, 64 or more each way) that crosses the area's top
+ * or bottom edge and ends inside the margin: laid out to cover the PS1's screen (Madeen's smoke to row 224, the
+ * battle's area 218), it stops a few lines short of the plane's edge, a dark band below it. Drawn as a quad stretched
+ * to that edge (at most 11 lines on 64 or more). a: the area, pa: the plane's, ends exclusive. 0: not such a one */
+static int rect_stretch(const Gp0Mode *m, const Gp0Vtx *v, int w, int h, const int a[4], const int pa[4], Gp0Vtx q[4]) {
+    if (!m->textured || w < 64 || h < 64 || v->u + w > 255 || v->v + h > 255) return 0;
+    const int y0 = v->y, y1 = v->y + h;
+    const int top = y0 < a[1] && y0 > pa[1] && y1 > a[1], bot = y1 > a[3] && y1 < pa[3] && y0 < a[3];
+    if (!top && !bot) return 0;
+    const int Y0 = top ? pa[1] : y0, Y1 = bot ? pa[3] : y1;
+    for (int i = 0; i < 4; i++) {
+        q[i] = *v;
+        q[i].x = v->x + (i & 1 ? w : 0), q[i].y = i & 2 ? Y1 : Y0;
+        q[i].u = v->u + (i & 1 ? w : 0), q[i].v = v->v + (i & 2 ? h : 0);
+    }
+    return 1;
+}
 static void w_rect(const Gp0Mode *m, const Gp0Vtx *v, int w, int h) {
     if (psx_wide_direct) {
         if (psx_wide_pass && !m->textured) {
@@ -381,7 +526,20 @@ static void w_rect(const Gp0Mode *m, const Gp0Vtx *v, int w, int h) {
             t[1].x += w, t[1].y += h;
             spread_direct(t, t, 2, 0);
             inner->rect(m, &t[0], t[1].x - t[0].x, t[1].y - t[0].y);
-        } else inner->rect(m, v, w, h);
+            return;
+        }
+        if (psx_wide_pass && inner->poly) {
+            int fa[4], pa[4];
+            Gp0Vtx q[4];
+            direct_areas(fa, pa);
+            if (rect_stretch(m, v, w, h, fa, pa, q)) {
+                Gp0Mode mq = *m;
+                mq.gouraud = 0;
+                inner->poly(&mq, q, 4);
+                return;
+            }
+        }
+        inner->rect(m, v, w, h);
         return;
     }
     inner->rect(m, v, w, h);
@@ -390,9 +548,19 @@ static void w_rect(const Gp0Mode *m, const Gp0Vtx *v, int w, int h) {
     Gp0Vtx t[2] = {*v, *v};
     t[0].x += cache.dx, t[0].y += cache.dy;
     t[1].x = t[0].x + w, t[1].y = t[0].y + h;
+    const int fa[4] = {gp0_state.area_x0 + cache.dx, gp0_state.area_y0 + cache.dy, gp0_state.area_x1 + 1 + cache.dx,
+                       gp0_state.area_y1 + 1 + cache.dy};
+    const int pa[4] = {cache.pa[0], cache.pa[1], cache.pa[2] + 1, cache.pa[3] + 1};
+    Gp0Vtx q[4];
     pass_begin(k);
-    spread(t, 2, m);
-    inner->rect(m, &t[0], t[1].x - t[0].x, t[1].y - t[0].y);
+    if (inner->poly && rect_stretch(m, &t[0], w, h, fa, pa, q)) {
+        Gp0Mode mq = *m;
+        mq.gouraud = 0;
+        inner->poly(&mq, q, 4);
+    } else {
+        spread(t, 2, m);
+        inner->rect(m, &t[0], t[1].x - t[0].x, t[1].y - t[0].y);
+    }
     pass_end();
 }
 /* (the backend's own fast paths take a primitive's words as they are: in a frame, given to the decoder instead) */
@@ -672,7 +840,8 @@ static void soft_grab(int ks, float sx0, float sy0, float sx1, float sy1, int kd
                 c = (unsigned short)o;
             }
             unsigned short *p = &d[(dy + j) * 1024 + dx + i];
-            *p = (semi && (t & 0x8000) ? soft_blend(*p, c, abr) : c) | (t & 0x8000);
+            if (gp0_state.check_mask && (*p & 0x8000)) continue; /* (the GPU's mask bits, as the frame's own) */
+            *p = (semi && (t & 0x8000) ? soft_blend(*p, c, abr) : c) | (t & 0x8000) | (gp0_state.set_mask ? 0x8000 : 0);
         }
     }
 }
@@ -715,7 +884,8 @@ static void soft_tri(const unsigned short *src, unsigned short *dst, const float
                 c = (unsigned short)o;
             }
             unsigned short *p = &dst[y * 1024 + x];
-            *p = (semi && (tx & 0x8000) ? soft_blend(*p, c, abr) : c) | (tx & 0x8000);
+            if (gp0_state.check_mask && (*p & 0x8000)) continue;
+            *p = (semi && (tx & 0x8000) ? soft_blend(*p, c, abr) : c) | (tx & 0x8000) | (gp0_state.set_mask ? 0x8000 : 0);
         }
 }
 static void soft_grab4(int ks, const float *s, int kd, const float *d, int n, int semi, int abr, int raw, int r, int g,
