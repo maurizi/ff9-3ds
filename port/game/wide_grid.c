@@ -135,3 +135,25 @@ void o0b_btlfx_drawScreenGrid(u32 otz, s32 centerX, s32 centerY, s32 cellW, s32 
     *mark = 0; /* (a packet of no words: the walk's marker) */
     addPrim(&g_btlfxEnv->ot[otz], mark);
 }
+
+/* Ark's Earth (fx_17d_1's STATE_RISE: fx_17d_1_drawTexGrid, config/patches.txt): a 256 x 240 picture laid out 384 wide
+ * centred on x 150 + frame / 2, panning to 190 over the shot. Its art ends there: wide, the plane's x -40..360 showed
+ * black past it (17 columns right at the start, 37 left at the end). While wide its quads are zoomed about one fixed
+ * point, the least that covers the plane on every frame of the pan (400 / 344, 1.163: 1.175 with a pixel either side),
+ * the pan taken along as a zoomed camera's would be. (x 227: the right edge at the start and the left at the end land
+ * a pixel past the plane's; y 112, the picture's centre: its 240 rows cover the plane's with that to spare.) */
+void x17d_1_fx_17d_1_drawTexGrid(s32 ot, s32 x, s32 y, s32 w, s32 h, s32 c, s32 tpage, s32 clut, s32 u, s32 v, s32 abr);
+void port_wide_ark_earth(s32 ot, s32 x, s32 y, s32 w, s32 h, s32 c, s32 tpage, s32 clut, s32 u, s32 v, s32 abr) {
+    POLY_FT4 *const p0 = (POLY_FT4 *)g_btlfxEnv->prim;
+    x17d_1_fx_17d_1_drawTexGrid(ot, x, y, w, h, c, tpage, clut, u, v, abr);
+    if (!psx_wide_on) return;
+    enum { S = 1175, PX = 227, PY = 112 }; /* (S / 1000) */
+    for (POLY_FT4 *p = p0; p < (POLY_FT4 *)g_btlfxEnv->prim; p++) {
+        s16 *xy[4][2] = {{&p->x0, &p->y0}, {&p->x1, &p->y1}, {&p->x2, &p->y2}, {&p->x3, &p->y3}};
+        for (int i = 0; i < 4; i++) {
+            const int dx = (*xy[i][0] - PX) * S, dy = (*xy[i][1] - PY) * S;
+            *xy[i][0] = (s16)(PX + (dx >= 0 ? dx + 500 : dx - 500) / 1000);
+            *xy[i][1] = (s16)(PY + (dy >= 0 ? dy + 500 : dy - 500) / 1000);
+        }
+    }
+}

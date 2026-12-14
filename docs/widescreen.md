@@ -183,8 +183,12 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   corners left of the target or below it are drawn by the GPU as they are, and the check comes after the scissor's
   cull (checked first, it sent the summon's far-off polygons down the slow path: Phoenix 4-5% slower). Old 3DS:
   the wedge gone in every captured frame; Phoenix's heaviest beats 2734-2766 / 2567-2631 / 2574-2593 ms.
-  Open: Ark's Earth picture (s064, the planet shot) is 384 pixels wide and pans; at 400 one side shows 17-26
-  columns of black. Its art ends there: covering them means zooming it or stretching its edge, not decided.
+  Ark's Earth (s064, the planet shot: fx_17d_1_drawTexGrid, a 256 x 240 picture laid out as 4 x 4 quads 384 wide,
+  its centre panning from x 150 to 190 over the shot) left 17 black columns on the right at the start and up to 37
+  on the left at the end. Decided (user): zoomed. A 10% zoom can't cover both ends without slowing the pan; while wide
+  its quads are zoomed 1.175 about (227, 112) (port_wide_ark_earth, a counted patch on the call), the least that
+  covers the plane on every frame with the pan carried along as a zoomed camera's would be. Host, Azahar and the Old
+  3DS: every Earth frame covered edge to edge.
   Open: Phoenix's turned ring feedback (around frame 1860) leaves small dark wedges in the plane's outer corners,
   where the turn reaches past the 40 columns the source plane holds beyond the frame.
 - 2026-12-13: the encounter swirl (swirl_update, boosters.c's wrapper) copies the frame on screen into the next and

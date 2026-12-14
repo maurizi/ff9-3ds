@@ -250,3 +250,7 @@ src/fxmod/fx_0d3/fx_0d3.c | fxm_drawRadialScreenGrid(2, 0xA0, 0x78, 0x10, 4, 0x2
 # across the wide view, x -40 to 360, while wide.
 src/ovl_0b/btlfx.c | poly->x0 = poly->x2 = (col * 0x140) / cols; | { extern int psx_wide_on; poly->x0 = poly->x2 = psx_wide_on ? -40 + col * 400 / cols : (col * 0x140) / cols; } | 1
 src/ovl_0b/btlfx.c | poly->x1 = poly->x3 = ((col + 1) * 0x140) / cols; | { extern int psx_wide_on; poly->x1 = poly->x3 = psx_wide_on ? -40 + (col + 1) * 400 / cols : ((col + 1) * 0x140) / cols; } | 1
+# Widescreen battles: Ark's Earth (a 4 x 4 grid of quads 384 wide, panning right 40 over the shot) zoomed to cover
+# the wide view while wide (port/game/wide_grid.c port_wide_ark_earth).
+src/fxmod/fx_17d_1/fx_17d_1.c |             fx_17d_1_drawTexGrid(0xFFE, frame / 2 + 0x96, |             { void port_wide_ark_earth(s32, s32, s32, s32, s32, s32, s32, s32, s32, s32, s32); port_wide_ark_earth(0xFFE, frame / 2 + 0x96, | 1
+src/fxmod/fx_17d_1/fx_17d_1.c | FX_ARK_GRID_CLUT, 0, 0, BTLFX_ABR_ADD); | FX_ARK_GRID_CLUT, 0, 0, BTLFX_ABR_ADD); } | 1
