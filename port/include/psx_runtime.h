@@ -65,7 +65,6 @@ struct EvtObject;
 void port_wide_pos(const struct EvtObject *o, int *x, int *z);
 void port_wide_walk(struct EvtObject *o, int *x, int *z);
 void port_wide_walk3(const struct EvtObject *o, int *x);
-void port_wide_bounds(int *min_x);
 extern int port_wide_flags_saved;
 int port_wide_cflag(const struct EvtObject *o, int flags);
 void port_control_taken(void); /* (event.c's EVT_OP_DISABLE_CONTROL: port/game/field_map.c) */

@@ -184,7 +184,6 @@ void port_field_wide_mask(void) {
  * - scenes seen 4:3 as a whole (both margins black);
  * - actors' start positions (event ops 0x1D, 0xBF) and walk targets (0x23, 0xA2) moved further out, and two walks'
  *   actors hidden once at the edge;
- * - field 2220's camera bounds (0x1E): its hidden path seen too soon;
  * - field 103's square: its NPCs not hidden when off the PS1's screen (0x93; they would vanish in view).
  * Keyed by field, story counter (global var h[0]), map index (h[1]) and the object's script (EvtObject.scriptIdx,
  * Memoria's sid). Memoria's ultrawide-only ones (wider than 400) are left out. The hooks: config/patches.txt. */
@@ -292,10 +291,6 @@ void port_wide_walk3(const EvtObject *o, s32 *x) {
         if (logged != o) port_log("wide: field 1550, script %d walks to 2800 (was %d)\n", o->scriptIdx, (int)*x), logged = o;
         *x = 2800;
     }
-}
-/* camera bounds (op 0x1E): field 2220, the Desert Palace, its hidden path seen too soon */
-void port_wide_bounds(s32 *min_x) {
-    if (fixes_on() && field_id() == 2220 && *min_x == 154) port_log("wide: field 2220, camera bounds from 544\n"), *min_x = 544;
 }
 /* object flags (op 0x93): field 103's square hides its NPCs (uids 6-17: the jump rope among them) once off the PS1's
  * screen; wide, they would vanish in view. The flags as they were (port_wide_flags_saved) kept */

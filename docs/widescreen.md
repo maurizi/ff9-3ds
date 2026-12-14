@@ -102,7 +102,8 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   fix takes it out (1816, 2105, 2173, 2211, 1815, 1861, 1550; field 2600's Dagger moved twice Memoria's distance, her
   head still in view at its -1985); left out where it never does (1811, 1901) or where the fix walked the actor into
   them (2651). Its 4:3 scenes: kept where actors stand in the margins (150, 352, 1602, 1807 at 8500, 2707) or the
-  background is a movie (254, 1554, 2007, 2905); the other nine seen fine at 400 and left out. The harness also found
+  background is a movie (254, 1554, 2007, 2905); the other nine seen fine at 400 and left out. Field 2220's camera bounds left out too: the mask never shows what the PS1
+  couldn't reach, and Memoria's bounds turned the room off the PS1's framing. The harness also found
   every field's fade-out wipe torn when wide: fixed (below). Its per-field widths need
   nothing here: the mask covers what lies outside the background or the PS1's reach; its stretched layers' fields
   (312, 805, 1108, 1651, 1660, 2251, 2600-2607, 2651, 2660, 2851, 2922, 2923) look whole at 400 wide.
