@@ -169,10 +169,15 @@ static void spread_xy(int *x, int *y, int n, const int a[4], const int pa[4], in
     const int flat_b = n == 4 && on_b == 2 && edge_pairs(y, x, a[3], a[3] - 1, xs_on, xs_off);
     /* (an upright rectangle reaching the edge or past it, too: a flash's grid of tiles laid out over 220 lines, the
      * battle's area 218) */
-    const int to_l = whole_x || (upright && x0 <= a[0] && x1 > a[0]) || (flat_l && x0 == a[0]);
-    const int to_r = whole_x || (upright && x1 >= a[2] - 1 && x0 < a[2] - 1) || (flat_r && (x1 == a[2] || x1 == a[2] - 1));
-    const int to_t = whole_y || (upright && y0 <= a[1] && y1 > a[1]) || (flat_t && y0 == a[1]);
-    const int to_b = whole_y || (upright && y1 >= a[3] - 1 && y0 < a[3] - 1) || (flat_b && (y1 == a[3] || y1 == a[3] - 1));
+    /* (one only touching the edge from inside is a wash's only if it is wide across it: a star of an effect's field,
+     * a pixel or two at the edge by chance, stays as it is, not drawn out across the margin as a line) */
+    enum { WASH = 8 };
+    const int to_l = whole_x || (upright && x0 <= a[0] && x1 > a[0] && (x0 < a[0] || x1 - x0 >= WASH)) || (flat_l && x0 == a[0]);
+    const int to_r = whole_x || (upright && x1 >= a[2] - 1 && x0 < a[2] - 1 && (x1 > a[2] || x1 - x0 >= WASH)) ||
+                     (flat_r && (x1 == a[2] || x1 == a[2] - 1));
+    const int to_t = whole_y || (upright && y0 <= a[1] && y1 > a[1] && (y0 < a[1] || y1 - y0 >= WASH)) || (flat_t && y0 == a[1]);
+    const int to_b = whole_y || (upright && y1 >= a[3] - 1 && y0 < a[3] - 1 && (y1 > a[3] || y1 - y0 >= WASH)) ||
+                     (flat_b && (y1 == a[3] || y1 == a[3] - 1));
     if (to_l || to_r)
         for (int i = 0; i < n; i++) x[i] = to_l && x[i] == x0 ? pa[0] : to_r && x[i] == x1 ? pa[2] + 1 : x[i];
     if (to_t || to_b)

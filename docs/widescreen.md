@@ -203,6 +203,18 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   under additive blending; the 3DS's GPU already had it). Host, Azahar, Old 3DS: the ring stage and swirl clean at
   every corner; Phoenix's heaviest beats 2780 / 2817 ms (2734-2863 before). Flare's fan (fx_07d, radius 119 round
   the target) stays inside the picture: unchanged.
+- 2026-12-14: enemy attacks. The sweep's 518 enemy attacks (tools/sweep.py's enemies set: each encounter's
+  enemy_cast=K) played wide on the host, a dump every 20 frames, scored as the spells were; the top and bottom lines
+  measured in the outer 28 columns a side only (the host draws the battle's menus, banner and HP panel into the
+  frame: they scored as bands), and each frame searched for a line across a margin alone. Every high score looked at.
+  Two defects, both fixed: encounter 57's meteor (attack 2) zooms the frame's middle (texels 20..300 scaled 1.125 to
+  2.5..317.5): an upright grid drawn over the whole frame is now carried on too (wide_grid.c, its drawn extent, not
+  only its texels), a hard-edged untinted box before. And encounter 937's attack 5: a star of its field a pixel or
+  two wide at the area's edge was stretched across the margin as a 40-pixel line (Azahar too): an upright rectangle
+  only touching the edge from inside is spread now only when 8 or more across (wide.c spread_xy, WASH). Host,
+  Azahar, Old 3DS: both clean. 26 attacks never played (the encounter's enemy never acts with them:
+  e0022_a00, e0067_a00/02, e0161_a00/02, e0174_a02, e0201_a00/01, e0244_a00, e0308_a00/02/03, e0525_a09/16,
+  e0627_a00/03-08/10/12, e0920_a00/08/09): not seen wide.
 - 2026-12-13: the encounter swirl (swirl_update, boosters.c's wrapper) copies the frame on screen into the next and
   turns it over the PS1's 320 columns; the copy carried the margins along unturned, the world map frozen beside it
   (and blocky sky from its blur). While it runs wide every plane's margins are black (psx_wide_margins_black): it ends

@@ -4,8 +4,8 @@
  * back over the one being drawn as a grid of 15-bit quads, turned, scaled and waved (Phoenix's ripple and glow, zoom
  * and feedback blurs). Its source is the PS1's 320 columns: a grid over the whole of them ends at their edges, and
  * wide, the margins beyond show what was drawn before it, a straight-edged box where the grid's picture stops.
- * While wide, a grid whose texels span the whole frame (to within a few texels) is carried on past it, upright or
- * turned: up to 40 texels a side and the plane's rows above and below, in cells of the grid's own rows and columns, each corner through the grid's transform and vertex function as the
+ * While wide, a grid whose texels span the whole frame (to within a few texels), or upright drawn over all of it, is
+ * carried on past it, upright or turned: up to 40 texels a side and the plane's rows above and below, in cells of the grid's own rows and columns, each corner through the grid's transform and vertex function as the
  * game's corners go, sampling the shown frame's wide plane (psx_wide_grab4_now). The cells are drawn where the
  * grid's are in the ordering table: a marker linked at its entry (gpu.c's port markers), whose cells the walk draws.
  * The grid's own cells are drawn from the plane too (wide.c grab_clip: psx_wide_grid_owns), the same rasterizer on
@@ -85,8 +85,17 @@ void o0b_btlfx_drawScreenGrid(u32 otz, s32 centerX, s32 centerY, s32 cellW, s32 
     /* (the grid's texels: the frame's x0..x1, y0..y1. Only one over the whole frame is carried on, or within a few
      * texels of it: Madeen's zoom blur takes 6..314 x 2..222, scaled up past the frame's edges) */
     const int x0 = centerX - ofsX * cellW, x1 = x0 + cols * cellW, y0 = centerY - ofsY * cellH, y1 = y0 + rows * cellH;
-    enum { NEAR = 16 };
-    const int whole_x = x0 <= NEAR && x1 >= disp->w - NEAR, whole_y = y0 <= NEAR && y1 >= disp->h - NEAR;
+    enum { NEAR = 16, NEAR_D = 8 };
+    int whole_x = x0 <= NEAR && x1 >= disp->w - NEAR, whole_y = y0 <= NEAR && y1 >= disp->h - NEAR;
+    /* (or, upright and unwaved, one drawn over the whole frame: a zoom of the frame's middle, texels 20..300 scaled
+     * 1.125 to 2.5..317.5 (an enemy's meteor, encounter 57), its margins what the zoom shows past them) */
+    if (!rot->vx && !rot->vy && !rot->vz && !vertexFn) {
+        const long sx = scale->vx, sy = scale->vy;
+        const long dx0 = centerX + (x0 - centerX) * sx / ONE, dx1 = centerX + (x1 - centerX) * sx / ONE;
+        const long dy0 = centerY + (y0 - centerY) * sy / ONE, dy1 = centerY + (y1 - centerY) * sy / ONE;
+        whole_x |= dx0 <= NEAR_D && dx1 >= disp->w - NEAR_D;
+        whole_y |= dy0 <= NEAR_D && dy1 >= disp->h - NEAR_D;
+    }
     if (!whole_x && !whole_y) return;
     const int buf = g_gameState->gameData->drawBuf & 1;
     long VSync(long);
