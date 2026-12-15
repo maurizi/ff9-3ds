@@ -4,6 +4,7 @@
 #include "psyq_port.h"
 
 static u8 *pad_buf[2];
+__attribute__((weak)) unsigned port_scenario_pad(void) { return 0; } /* (scenario.c: a test's drive=) */
 
 __attribute__((weak)) unsigned int plat_pad_buttons(int port) {
     return 0;
@@ -25,7 +26,7 @@ void psx_pad_update(void) {
             continue;
         }
         if (port == 0) {
-            unsigned int keys = ~plat_pad_buttons(0) & 0xFFFF;
+            unsigned int keys = ~(plat_pad_buttons(0) | port_scenario_pad()) & 0xFFFF;
             b[0] = 0x00;
             b[1] = 0x41;
             b[2] = (u8)keys;

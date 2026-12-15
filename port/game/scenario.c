@@ -27,6 +27,8 @@ static struct {
     int talk_tag; /* talk=UID,FRAMES,TAG: its function TAG instead of its talk (3), e.g. a menu the talk reaches only on foot */
     int fvar_n,fvar[8][2]; /* fieldvar.N=V: field variable byte N set to V just before the talk (a scene's step, e.g. the one a line is in) */
     int place_uid,place_x,place_z,place_dir,place_set; /* place=UID,X,Z,DIR8: the object put there first (as op 1D) */
+    int drive_n,drive_field[8]; unsigned drive_pad[8]; /* drive=F:BTN+BTN,...: in field F with control, those held */
+    int drive_wait_lo,drive_wait_hi; /* drive_wait=A-B: frames of control first, a different count each field (A..B) */
     int atb; /* atb=active|wait: the battle setting (GameState.config bit 3); -1 as it is */
     int quina; /* quina=1: character record 5 joins as Quina (the game's PARTY_JOIN 05 01 05 05 05, decomp R40) */
     int cast_cmd,cast_abil,cast_actor,cast_targets; /* cast=CMD,ABIL[,ACTOR[,TARGETS]]: a party member's Attack queued as that command (port_scenario_cast) */
@@ -88,6 +90,28 @@ void port_scenario_load(const char *path) {
             *c1=*c2=*c3=0;
             scenario.place_uid=number(eq,1,255);scenario.place_x=number(c1+1,-32768,32767);
             scenario.place_z=number(c2+1,-32768,32767);scenario.place_dir=number(c3+1,0,255);scenario.place_set=1;
+        }
+        else if(!__builtin_strcmp(s,"drive")) { /* drive=153:UP+CROSS,154:DOWN+CROSS (port_scenario_pad) */
+            static const struct { const char *n; unsigned b; } names[] = {{"UP",0x10},{"RIGHT",0x20},{"DOWN",0x40},{"LEFT",0x80},
+                {"TRIANGLE",0x1000},{"CIRCLE",0x2000},{"CROSS",0x4000},{"SQUARE",0x8000},{"L1",0x400},{"R1",0x800},{"START",0x8},{"SELECT",0x1}};
+            for(char *e=eq; e && *e && scenario.drive_n<8;) {
+                char *next=__builtin_strchr(e,','); if(next) *next=0;
+                char *colon=__builtin_strchr(e,':'); if(!colon) port_fatal("scenario: drive=FIELD:BUTTON+BUTTON,...");
+                *colon=0; scenario.drive_field[scenario.drive_n]=number(e,0,4095);
+                unsigned pad=0;
+                for(char *b=colon+1; b && *b;) {
+                    char *plus=__builtin_strchr(b,'+'); if(plus) *plus=0;
+                    unsigned k=0; for(; k<sizeof names/sizeof names[0] && __builtin_strcmp(names[k].n,b); k++) ;
+                    if(k==sizeof names/sizeof names[0]) port_fatal("scenario: drive: no button %s",b);
+                    pad|=names[k].b; b=plus?plus+1:0;
+                }
+                scenario.drive_pad[scenario.drive_n++]=pad; e=next?next+1:0;
+            }
+        }
+        else if(!__builtin_strcmp(s,"drive_wait")) {
+            char *dash=__builtin_strchr(eq,'-');
+            if(dash) *dash=0;
+            scenario.drive_wait_lo=number(eq,0,100000); scenario.drive_wait_hi=dash?number(dash+1,scenario.drive_wait_lo,100000):scenario.drive_wait_lo;
         }
         else if(!__builtin_strcmp(s,"level")) scenario.level=number(eq,1,99);
         else if(!__builtin_strcmp(s,"story")) scenario.story=number(eq,0,65535);
@@ -584,3 +608,20 @@ void port_scenario_vblank(unsigned vblank) {
 
 /* a scenario is what runs (autosave.c: its own file, never the player's) */
 int port_scenario_running(void) { return scenario.enabled; }
+
+/* drive=: the buttons held while the player has control in each listed field (pad.c psx_pad_update): a test that
+ * runs out of one field and straight back in, whatever the timing (a freeze on leaving a field and re-entering it) */
+unsigned port_scenario_pad(void) {
+    if(!scenario.enabled || !scenario.drive_n || !g_gameState || g_gameState->mode!=1 || !g_gameState->gameData || !g_evtState ||
+       !g_evtState->controlEnabled) return 0;
+    const int f=g_gameState->gameData->fieldId;
+    static int last_f=-1, waited, wait; static unsigned lcg=12345;
+    if(f!=last_f) { /* (another field: a new wait) */
+        last_f=f, waited=0;
+        lcg=lcg*1103515245u+12345u;
+        wait=scenario.drive_wait_lo+(int)((lcg>>16)%(unsigned)(scenario.drive_wait_hi-scenario.drive_wait_lo+1));
+    }
+    if(waited<wait) { waited++; return 0; }
+    for(int i=0;i<scenario.drive_n;i++) if(scenario.drive_field[i]==f) return scenario.drive_pad[i];
+    return 0;
+}

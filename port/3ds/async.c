@@ -167,7 +167,11 @@ int plat_io_async(void (*fn)(void *), void *arg) {
 }
 int plat_io_busy(void) { return io_busy; } /* (cd.c: a block still being read) */
 void plat_io_wait(void) {
+    extern volatile const char *ctr_where;
+    volatile const char *was = ctr_where;
+    if (io_busy) ctr_where = "waiting for the I/O thread (a disc read ahead, an auto-save's write)";
     while (io_busy) LightEvent_WaitTimeout(&io_done, 20000000);
+    ctr_where = was;
     __sync_synchronize();
 }
 

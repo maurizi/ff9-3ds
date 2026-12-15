@@ -948,3 +948,6 @@ and reports stay under ignored build/validation. These are synthetic party/story
 probes. Original PSX motion references currently cover selected routes, including
 Valia's Holy/Freeze/Firaga and Silver Dragon's framebuffer warp; they do not
 establish visual equivalence for every entry in the 30-case host sweep.
+
+| `drive` | `F:BTN+BTN,...`: in field F, while the player has control, those buttons held (UP, DOWN, LEFT, RIGHT, CROSS, CIRCLE, ...): a loop through exits that follows the game, not a timing (`drive=157:RIGHT+CROSS,156:LEFT+CROSS`) |
+| `drive_wait` | `A-B`: frames of control in each field before `drive` holds its buttons, a different count each time |

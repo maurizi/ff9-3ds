@@ -481,6 +481,7 @@ void plat_wait_frame(void) {
     ctr_profile_frame();
     ctr_plat_us += plat_time_us() - pf0;
     ctr_exit_at = plat_time_us();
+    ctr_where = "the game's own code (between VBlanks)"; /* ("present" stayed the watchdog's word for all of it) */
     { void psx_span_mark(int); psx_span_mark(0); }
 }
 
