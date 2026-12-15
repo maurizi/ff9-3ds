@@ -400,6 +400,7 @@ static void flush_pending(void) {
 }
 /* the command list goes to the GPU (the frame's end, or a sync) */
 /* the last GPU-side steps (the watchdog prints them when the GPU never finishes a frame) */
+extern volatile const char *ctr_where; /* (platform.c's watchdog: where this thread is) */
 #define TRACE_N 48
 static struct { const char *what; int a, b; unsigned frame; } trace_ring[TRACE_N];
 static volatile unsigned trace_n;
@@ -645,7 +646,9 @@ static void frame_end(void) {
     gs_frame_est += GPU_COST_END, gs_ends++;
 #endif
     if (!gpu_sent_at) gpu_sent_at = svcGetSystemTick();
+    { volatile const char *was = ctr_where; ctr_where = "C3D_FrameEnd (the GPU's queue full?)";
     C3D_FrameEnd(GX_CMDLIST_FLUSH) /* (we flush what we write ourselves: not the whole linear heap) */;
+    ctr_where = was; }
 }
 static float stereo_inv_zc = 1.0f / 1500.0f;
 #define STEREO_MAX_PX 8.0f
@@ -2855,7 +2858,12 @@ static void slot_regroup(void) {
     /* move: nothing in flight may draw from the atlases meanwhile, and the GPU's copies run outside a frame */
     gpu_sync();
     if (in_frame) frame_end(), in_frame = 0;
-    if (c3d_queue) gxCmdQueueWait(c3d_queue, -1), copy_cells_done(); /* (the queue empty: the copies go in from its start) */
+    if (c3d_queue) { /* (the queue empty: the copies go in from its start) */
+        volatile const char *was = ctr_where;
+        ctr_where = "texture regroup: waiting for the GPU's queue";
+        gxCmdQueueWait(c3d_queue, -1), copy_cells_done();
+        ctr_where = was;
+    }
     static u16 *tmp; /* (in linear memory: the GPU copies through it) */
     if (!tmp) tmp = linearAlloc(256 * 256 * 2);
     if (!tmp) return;

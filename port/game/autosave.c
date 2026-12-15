@@ -48,7 +48,17 @@ static int pending, control_steps;
 #define CONTROL_STEPS 15
 static int have = -1; /* a usable auto-save is on the card (-1: not looked for yet) */
 
-static void path(char *p, unsigned n) { snprintf(p, n, "%s/autosave.bin", plat_save_dir()); }
+/* (a test's own file: the agent build, or a scenario run, wrote over the player's auto-save, the same card folder (a
+ * freeze's investigation took the game the player had reached)) */
+int port_scenario_running(void);
+static void path(char *p, unsigned n) {
+#ifdef PORT_AGENT
+    const int test = 1;
+#else
+    const int test = port_scenario_running();
+#endif
+    snprintf(p, n, "%s/%s", plat_save_dir(), test ? "autosave-test.bin" : "autosave.bin");
+}
 static u32 sum_of(const AutoSave *a) {
     u32 s = 0;
     for (const u8 *b = (const u8 *)&a->playTime; b < (const u8 *)(a + 1); b++) s = s * 31 + *b;

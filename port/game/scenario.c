@@ -13,6 +13,7 @@ void o14_opening_initNewGame(void);
 void o14_opening_findSceneSectors(void);
 void port_scenario_set_enemy_hp(const int *values);
 s32 chr_resetToLevel(s32,s32,u8);
+int port_scenario_running(void); /* (below: a scenario is what runs) */
 int port_scenario_cast_on; /* (btl_setCmd's patch reads the command only with a cast= key) */
 int port_scenario_enemy_cast_on; /* (btl_setEnemyCmd's patch: only with an enemy_cast= key) */
 static int scenario_enemy_cast=-1;
@@ -580,3 +581,6 @@ void port_scenario_vblank(unsigned vblank) {
 #undef BT_SEND
     gp0_restore(&saved);
 }
+
+/* a scenario is what runs (autosave.c: its own file, never the player's) */
+int port_scenario_running(void) { return scenario.enabled; }
