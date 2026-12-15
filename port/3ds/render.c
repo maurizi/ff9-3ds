@@ -6388,6 +6388,18 @@ void ctr_hud_draw(int slot, int x, int y, int w, int h) {
     hud_draw[n_hud_draw].semi = 0;
     n_hud_draw++;
 }
+/* a VBlank's bottom-screen UI about to be recorded (port_bottom_hud): the images and bars recorded for the screen's
+ * layer at the VBlank before dropped, the top screen's kept. A field at 30 frames a second presents after two VBlanks,
+ * the layer as the second drew it: a portrait the first recorded and the second didn't (control taken for a scene, the
+ * party's card gone) was drawn alone over the layer without it (the user's video, the Prima Vista's music room) */
+void ctr_hud_frame_begin(void) {
+    psx_gpu_sync();
+    int n = 0;
+    for (int i = 0; i < n_hud_draw; i++)
+        if (hud_draw[i].x >= 1000) hud_draw[n++] = hud_draw[i];
+    n_hud_draw = n;
+    n_hud_bar = 0;
+}
 /* the same, semi-transparent as the PS1 draws it (B/2 + F/2): a KO'd member's portrait faded into the panel under it,
  * as the game's main menu shows it (ui_drawPortrait's flag) */
 void ctr_hud_draw_semi(int slot, int x, int y, int w, int h) {

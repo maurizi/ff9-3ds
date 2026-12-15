@@ -1014,15 +1014,18 @@ static int party_live(void) {
 /* (changed only once the new state has held STEADY frames: at an encounter the menu flags change for a frame or two
  * before the swirl, and the party list went and came back) */
 static int menu_allowed(void) {
-    static int shown, run, last_frame = -1;
-    int now = party_live() && !(g_gameState->gameData->flags & GD_MENU_DISABLED);
+    /* (the menu flag held STEADY VBlanks before the buttons follow it: a script sets and clears it within a moment.
+     * The party's own showing is debounced already (party_live): debounced again here, the buttons stayed some 10
+     * VBlanks after the map and party went for a scene, and came that much after them (the user's video)) */
+    static int ok = 1, run, last_frame = -1;
+    const int now = !(g_gameState->gameData->flags & GD_MENU_DISABLED);
     int f = (int)VSync(-1);
     if (f != last_frame) { /* (once a frame: draw asks more than once) */
         last_frame = f;
-        if (now == shown) run = 0;
-        else if (++run >= STEADY) shown = now, run = 0;
+        if (now == ok) run = 0;
+        else if (++run >= STEADY) ok = now, run = 0;
     }
-    return shown;
+    return party_live() && ok;
 }
 
 static int card_count(void) {
@@ -1346,7 +1349,9 @@ int psx_ui_list_begin_part(int x0, int y0, int x1, int y1);
  * report). Set around the call (config/patches.txt) */
 static int splash_on;
 void port_splash_running(int on) { splash_on = on; }
+__attribute__((weak)) void ctr_hud_frame_begin(void) {}
 void port_bottom_hud(void) {
+    ctr_hud_frame_begin(); /* (this VBlank's images and bars only: recorded again below) */
     log_shown = 0; /* (drawn again below, or not this frame) */
     { void port_rewards_live_draw(void); port_rewards_live_draw(); } /* (the rewards under a battle: rewards_top.c) */
     shown = shown_battle = 0;
