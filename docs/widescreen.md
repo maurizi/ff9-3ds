@@ -237,9 +237,19 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   2207-2233). Background runs: a field's layers were redrawn tile by tile in every frame the camera moved (0 replays
   of 120 a beat while walking); a run whose tiles all moved by the same amount (every tile within the scissor before
   and after) is now drawn from its copy, moved (render.c bg_memo_same, ctr_sw_bgshift): 85-104 replays a beat at
-  103, frames identical in Azahar (fields 103 and 107, 257 frames each, on against off). Field 107 is left slow
-  wide (2000-2635): its windmill and the right-hand NPCs come into the margin, their polygons a third more of the
-  walk's (ko 2: 21 ms against 15); sharp too reaches 2280. A cheaper polygon path is the lever there.
+  103, frames identical in Azahar (fields 103 and 107, 257 frames each, on against off). Field 107 (2000-2799
+  wide): its windmill and right-hand NPCs in the margin are a third more polygons (1330 drawn a frame against 1000),
+  and what tipped it over was the bottom screen's HUD: 645 ms of every beat (5.4 ms a VBlank, every field, both
+  modes; the HUD left out, 107 wide ran at full speed). Its map follows the player, so the HUD's packets changed each
+  walking frame and the whole screen was drawn again (10 ms, every other VBlank); the partial redraw took sprites and
+  tiles only. Now it takes polygons and lines too (their vertices' box; 512 changed packets at most), leaves those
+  outside the changed rectangle out of the walk, the map's packets are padded to the most it has used in the field
+  (triangles coming and going moved every later packet), and the clock's blinking colons stay sprites (the font's
+  blank cell while off) so the list keeps its length (field_hud.c). The HUD 645 -> ~140 ms a beat, no full redraws
+  while walking. Old 3DS, quiet: 107 wide 1984-2122 (one 2261 as Vivi walks back in from 100), 107 sharp
+  1985-2097, 103 wide 1968-2038 after its loading beat; 100, 111 full speed; 117 2065-2172 (sharp, measured in the
+  sweep: 2132-2163). The bottom screen checked on the console: the map's mark moves without traces, the colons
+  blink.
 - 2026-12-13: the encounter swirl (swirl_update, boosters.c's wrapper) copies the frame on screen into the next and
   turns it over the PS1's 320 columns; the copy carried the margins along unturned, the world map frozen beside it
   (and blocky sky from its blur). While it runs wide every plane's margins are black (psx_wide_margins_black): it ends

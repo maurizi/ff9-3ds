@@ -1147,7 +1147,17 @@ static void draw(void) {
     int tcol = text_formatTime(game_getPlayTime(), buf, 1);
     int tx = gx - 13 - 10 - text_measureDigits(buf);
     if (tx > r_head.x + 191) tx = r_head.x + 191; /* (where it always was, with the gil short) */
+    /* (the colons' blink: spaces draw no sprite, and the list's length changed twice a second, the whole screen drawn
+     * again each time (hud_changed_rect). Drawn as colons, those two sprites then showing the font's blank cell (a
+     * space's, character 0): the same packets, two of them changed) */
+    const int blink_off = buf[2] == ' ' && buf[5] == ' ' && buf[0] != ' ' && buf[0] != '@';
+    if (blink_off) buf[2] = ':', buf[5] = ':';
+    u8 *const time_at = g_primPtr;
     ui_drawSmallDigits(tx, r_head.y + 9, 2, buf, tcol);
+    if (blink_off && g_primPtr - time_at >= 6 * (int)sizeof(Sprt8Fields)) {
+        Sprt8Fields *sp = (Sprt8Fields *)time_at;
+        sp[2].u = sp[5].u = 0, sp[2].v = sp[5].v = 0x80;
+    }
     ui_drawSprite(tx - 13, r_head.y + 8, 2, 0xB1, 0);
     win_drawBox(&r_head, 3, 2);
     }
@@ -1156,9 +1166,27 @@ static void draw(void) {
     else if (!n_choices) {
         if (party_live()) { /* (the map and party while playing, not through a cutscene) */
             ui_drawLabel(r_map.x + 8, r_map.y - 3, 2, (s32)map, 0);
-            if (field_ready || g_gameState->mode != 1)
+            if (field_ready || g_gameState->mode != 1) {
+                u8 *const at = g_primPtr;
                 g_primPtr = port_field_map_draw(&g_ot[2], g_primPtr, (u8 *)(hud_mem + OTN + BUF_WORDS) - 64, r_map.x + 3,
                                                 r_map.y + 3, r_map.w - 6, r_map.h - 6);
+                /* (its packets padded to the most it has taken in this field, with packets of no drawing nothing links
+                 * to: the map's triangles came and went as the player walked, and the list's every later packet moved
+                 * with them, the whole screen drawn again (hud_changed_rect)) */
+                static unsigned most, most_field = ~0u;
+                const unsigned field = (unsigned)g->fieldId;
+                if (field != most_field) most = 0, most_field = field;
+                unsigned used_w = (unsigned)(g_primPtr - at) / 4;
+                if (used_w > most) most = used_w;
+                u32 *q = (u32 *)g_primPtr;
+                while (used_w < most && (u8 *)(q + 3) <= (u8 *)(hud_mem + OTN + BUF_WORDS) - 64) {
+                    const unsigned k = most - used_w == 3 ? 2 : 1; /* (a word or two after its tag) */
+                    q[0] = k << 24, q[1] = 0;
+                    if (k == 2) q[2] = 0;
+                    q += 1 + k, used_w += 1 + k;
+                }
+                g_primPtr = (u8 *)q;
+            }
             win_drawBox(&r_map, 3, 2);
         }
         /* (the party while playing: the real party then, not the opening's placeholder or a scene's before control) */
@@ -1263,21 +1291,44 @@ static int sprite_box(const u32 *pk, int box[4]) {
     box[0] = x, box[1] = y, box[2] = x + w, box[3] = y + h;
     return 1;
 }
+/* a polygon's or line's rectangle (its vertices', the far ones exclusive), from its packet; 0: not one (a polyline's
+ * own length isn't its packet's) */
+static int poly_box(const u32 *pk, int box[4]) {
+    const u32 len = pk[0] >> 24, cmd = pk[1] >> 24;
+    int nv, gouraud, textured;
+    if (cmd >= 0x20 && cmd <= 0x3F) nv = (cmd & 8) ? 4 : 3, gouraud = (cmd >> 4) & 1, textured = (cmd >> 2) & 1;
+    else if (cmd >= 0x40 && cmd <= 0x5F && !(cmd & 8)) nv = 2, gouraud = (cmd >> 4) & 1, textured = 0;
+    else return 0;
+    if (len != (u32)(1 + nv * (1 + textured) + (gouraud ? nv - 1 : 0))) return 0;
+    int x0 = 1 << 20, y0 = 1 << 20, x1 = -(1 << 20), y1 = -(1 << 20);
+    for (int i = 0, k = 2; i < nv; i++) {
+        if (gouraud && i) k++;
+        const int x = (int)(pk[k] << 21) >> 21, y = (int)(pk[k] << 5) >> 21;
+        x0 = x < x0 ? x : x0, y0 = y < y0 ? y : y0, x1 = x + 1 > x1 ? x + 1 : x1, y1 = y + 1 > y1 ? y + 1 : y1;
+        k += 1 + textured;
+    }
+    box[0] = x0, box[1] = y0, box[2] = x1, box[3] = y1;
+    return 1;
+}
+static int prim_box(const u32 *pk, int box[4]) { return sprite_box(pk, box) || poly_box(pk, box); }
 /* What differs between this VBlank's packets (hud_mem) and the ones last drawn into the layer (old, as many words):
- * if only sprites and tiles, in the same places of the list, the rectangle that takes them in, as they were and as
- * they are (within w x h; 1). 0: anything else differs, or nothing, or most of the screen. */
+ * if only sprites, tiles, polygons and lines, in the same places of the list, the rectangle that takes them in, as
+ * they were and as they are (within w x h; 1). 0: anything else differs, or nothing, or most of the screen. (The
+ * field's map, its triangles and its player's mark moving each frame the player walks: the whole screen was drawn
+ * again for them, 10 ms of every other VBlank on an Old 3DS, most of Alexandria's main street's slowness wide) */
 static int hud_changed_rect(const u32 *old, unsigned words, int w, int h, int rect[4]) {
     for (unsigned i = 0; i < OTN + 4; i++)
         if (hud_mem[i] != old[i]) return 0;
     int x0 = 1 << 20, y0 = 1 << 20, x1 = -(1 << 20), y1 = -(1 << 20), n = 0;
     for (unsigned i = OTN + 4; i < words;) {
         const u32 len = hud_mem[i] >> 24;
-        if (!len || i + 1 + len > words || hud_mem[i] != old[i]) return 0;
+        /* (a packet's link may differ: the map's triangles, sorted anew. Its length may not: the list's shape) */
+        if (!len || i + 1 + len > words || len != old[i] >> 24) return 0;
         int differs = 0;
         for (u32 k = 1; k <= len; k++) differs |= hud_mem[i + k] != old[i + k];
         if (differs) {
             int a[4], b[4];
-            if (!sprite_box(hud_mem + i, a) || !sprite_box(old + i, b) || ++n > 16) return 0;
+            if (!prim_box(hud_mem + i, a) || !prim_box(old + i, b) || ++n > 512) return 0;
             x0 = a[0] < x0 ? a[0] : x0, y0 = a[1] < y0 ? a[1] : y0, x1 = a[2] > x1 ? a[2] : x1, y1 = a[3] > y1 ? a[3] : y1;
             x0 = b[0] < x0 ? b[0] : x0, y0 = b[1] < y0 ? b[1] : y0, x1 = b[2] > x1 ? b[2] : x1, y1 = b[3] > y1 ? b[3] : y1;
         }
@@ -1422,14 +1473,14 @@ void port_bottom_hud(void) {
             hud_changed_rect(last_mem[serial & 1], used / 4, d.w ? d.w : 320, d.h ? d.h : 240, rect) &&
             psx_ui_list_begin_part(rect[0], rect[1], rect[2], rect[3])) {
             __builtin_memcpy(last_mem[serial & 1], hud_mem, used); /* (as built: before what follows) */
-            static u16 hid_at[1024];
+            static u16 hid_at[1024]; /* (sprites, tiles, polygons and lines wholly outside it) */
             static u8 hid_len[1024];
             unsigned nhid = 0;
             for (unsigned i = OTN + 4; i < used / 4;) {
                 const u32 len = hud_mem[i] >> 24;
                 int b[4];
                 /* (not the pointing hands, 23 x 13: the renderer notes where each is as it meets it) */
-                if (nhid < 1024 && sprite_box(hud_mem + i, b) && !(b[2] - b[0] == 23 && b[3] - b[1] == 13) &&
+                if (nhid < 1024 && prim_box(hud_mem + i, b) && !(b[2] - b[0] == 23 && b[3] - b[1] == 13) &&
                     (b[0] >= rect[2] || b[2] <= rect[0] || b[1] >= rect[3] || b[3] <= rect[1]))
                     hid_at[nhid] = (u16)i, hid_len[nhid++] = (u8)len, hud_mem[i] &= 0x00FFFFFFu;
                 i += 1 + len;
