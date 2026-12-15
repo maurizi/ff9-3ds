@@ -121,6 +121,21 @@ static void layer_extent(const BgFile *h, const BgOverlay *o, int j) {
 }
 
 static int shown_x0 = -WIDE_X, shown_x1 = SCREEN_W + WIDE_X; /* (the mask's this frame: the columns it leaves shown) */
+/* A script's camera pan (EVT_OP_BG_SCROLL_TO): fldbg_scrollTo takes its target as given, no scroll limits, and a
+ * scene's scripts park the camera anywhere in the PS1's range: field 54's Ruby scene at x 256 of 160..272, where the
+ * wide view's right 24 columns lay past the background's art, masked black (the user's video). While wide, a target
+ * within the camera's PS1 limits is held within the wide view's (pulled in by 40, 8): the PS1's 320x224 of it still
+ * all on screen, the margins on art. A target outside the PS1's limits (a scene that lifted them) is left as given. */
+void port_wide_scroll_to(int *x, int *y) {
+    if (!port_fldwide_x || !g_fieldBgData) return;
+    const int c = g_fieldBgState.cameraId;
+    if (c < 0 || c >= cam_count || !cams[c].known) return;
+    const s16 *p = cams[c].ps1, *a = cams[c].adj;
+    s16 tx = (s16)*x, ty = (s16)*y;
+    if (p[0] > -0x7000 && p[1] < 0x7000 && tx >= p[0] && tx <= p[1]) *x = tx < a[0] ? a[0] : tx > a[1] ? a[1] : tx;
+    if (p[2] > -0x7000 && p[3] < 0x7000 && ty >= p[2] && ty <= p[3]) *y = ty < a[2] ? a[2] : ty > a[3] ? a[3] : ty;
+}
+
 /* the margins outside the background, or outside what the PS1 could show, masked: black tiles at the front of the scene's OT (under the fade's, which
  * has its own), never inside the PS1's 320x224 (in PSX_PORT_PACKETS: the walk's links reach it) */
 typedef struct { u32 masks[2][4][4], bars[2][2][4]; } PortPackets; /* (and the walk-ins' bars, below) */

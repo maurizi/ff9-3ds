@@ -250,6 +250,11 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   1985-2097, 103 wide 1968-2038 after its loading beat; 100, 111 full speed; 117 2065-2172 (sharp, measured in the
   sweep: 2132-2163). The bottom screen checked on the console: the map's mark moves without traces, the colons
   blink.
+- 2026-12-15: a scene's camera pan (user's video: the Prima Vista hallway, field 54, Ruby's scene). The script pans
+  with EVT_OP_BG_SCROLL_TO to x 256 of the camera's 160..272; fldbg_scrollTo takes no scroll limits, so wide the right
+  24 columns lay past the background's art and were masked black. port_wide_scroll_to (config/patches.txt) holds a
+  pan's target within the wide limits (the PS1's, pulled in by 40 and 8) when it lies within the PS1's: the PS1's
+  320x224 stays wholly on screen, the margins on art. Checked on the host and in Azahar through the whole scene.
 - 2026-12-13: the encounter swirl (swirl_update, boosters.c's wrapper) copies the frame on screen into the next and
   turns it over the PS1's 320 columns; the copy carried the margins along unturned, the world map frozen beside it
   (and blocky sky from its blur). While it runs wide every plane's margins are black (psx_wide_margins_black): it ends

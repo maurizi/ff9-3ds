@@ -64,6 +64,7 @@ extern int port_fldwide_x, port_fldwide_y; /* (field_wide.c: the field tile cull
 struct EvtObject;
 void port_wide_pos(const struct EvtObject *o, int *x, int *z);
 void port_wide_walk(struct EvtObject *o, int *x, int *z);
+void port_wide_scroll_to(int *x, int *y); /* (field_wide.c: a script's camera pan kept within the wide view's limits) */
 void port_wide_walk3(const struct EvtObject *o, int *x);
 extern int port_wide_flags_saved;
 int port_wide_cflag(const struct EvtObject *o, int flags);
