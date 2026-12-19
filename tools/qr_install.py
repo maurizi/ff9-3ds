@@ -6,7 +6,7 @@
 
 The CIA holds data from the user's own discs, so it is only ever served here, on the local network, never hosted.
 The code is printed in the terminal and written next to the file as <name>.qr.png (to show on screen). The server
-serves that one file, and stops once it has been sent whole, or after --timeout seconds. Needs the segno package
+serves that one file, and stops once it has been sent whole, or after --timeout seconds without one under way. Needs the segno package
 (a local venv: python3 -m venv build/venv-qr && build/venv-qr/bin/pip install segno, then run it with
 build/venv-qr/bin/python). The port must be open to the LAN in this computer's firewall: 5009 is the hardware harness's
 (docs/hardware-harness.md), use it while that isn't running."""
@@ -48,6 +48,7 @@ def main():
     host = a.host or lan_address()
     url = f"http://{host}:{a.port}/{quote(name)}"
     done = threading.Event()
+    busy = set() # (transfers under way: not cut off by --timeout)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_HEAD(self):
@@ -67,6 +68,13 @@ def main():
             if not body:
                 return
             sent, last, t0 = 0, 0.0, time.time()
+            busy.add(self)
+            try:
+                self.send_file(sent, last, t0)
+            finally:
+                busy.discard(self)
+
+        def send_file(self, sent, last, t0):
             with open(path, "rb") as f:
                 while True:
                     chunk = f.read(1 << 20)
@@ -101,6 +109,10 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         done.wait(a.timeout)
+        # (a transfer under way when the time is up runs to its end: a 1.6 GB CIA at 1 MB/s, begun late, was cut off
+        # at 1512 MB by the hour)
+        while busy and not done.is_set():
+            done.wait(5)
     except KeyboardInterrupt:
         pass
     server.shutdown()
