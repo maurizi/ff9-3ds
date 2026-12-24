@@ -527,6 +527,7 @@ void port_fast_icon(RECT *r, int box) {
  * (autosave.c): drawn with the game's windows (ui_split.c win_drawAll, into the frame's own packets), which in a
  * field and on the world map stay on the top screen over the scene; held back while the scene is still loading or
  * fading in, so its two seconds or so are of the scene in view. Clear of every button, and the same place in both.
+ * Wide, in the picture's corner: the plane's, or a field's masked edge (a field no wider than the PS1's).
  * (Not top_hud's list: that one is walked as a scene of its own, which a menu's paused scene allows and the world
  * map's running one does not.) */
 int port_autosave_recent(void);
@@ -538,7 +539,8 @@ void port_saving_label(void) {
     /* (wide: the frame is drawn WIDE_X in from the plane's edge, so the corner is that much past the frame's) */
     int port_movie_recent(void);
     const int wide = port_setting_get(SET_SHARP) == 2 && !(mode == 1 && port_movie_recent()); /* (ui_split.c port_wide_wanted's) */
-    const int right = wide ? 320 + (400 - 320) / 2 : 320;
+    int port_wide_shown_right(void); /* (field_wide.c: a field's picture may end before the plane's edge, masked) */
+    const int right = !wide ? 320 : mode == 1 ? port_wide_shown_right() : 320 + (400 - 320) / 2;
     if (port_autosave_recent()) ui_drawLabel(right - 10 - ui_measureLabel((u8 *)saving), 10, 1, (s32)saving, 2);
 }
 void port_fast_toggle(void) { port_setting_set(SET_FAST, !port_setting_get(SET_FAST)); }

@@ -121,6 +121,9 @@ static void layer_extent(const BgFile *h, const BgOverlay *o, int j) {
 }
 
 static int shown_x0 = -WIDE_X, shown_x1 = SCREEN_W + WIDE_X; /* (the mask's this frame: the columns it leaves shown) */
+/* the right edge of the field's picture in the PS1 frame's columns (320 + WIDE_X with no mask: field_hud.c's SAVING,
+ * kept on the picture and off a black margin) */
+int port_wide_shown_right(void) { return port_fldwide_x && g_fieldBgData ? shown_x1 : SCREEN_W + WIDE_X; }
 /* A script's camera pan (EVT_OP_BG_SCROLL_TO): fldbg_scrollTo takes its target as given, no scroll limits, and a
  * scene's scripts park the camera anywhere in the PS1's range: field 54's Ruby scene at x 256 of 160..272, where the
  * wide view's right 24 columns lay past the background's art, masked black (the user's video). While wide, a target
