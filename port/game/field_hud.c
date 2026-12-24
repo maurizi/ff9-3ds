@@ -535,7 +535,11 @@ void port_saving_label(void) {
     static const char saving[] = TX("SAVING", "GUARDANDO", "SALVATAGGIO", "SPEICHERN", "SAUVEGARDE", "\xBE\xB0\xCC\xDE");
     const int mode = g_gameState->mode;
     if ((mode != 1 && mode != 3) || port_menu_state() || (mode == 1 && !field_ready) || fade_isBusy()) return;
-    if (port_autosave_recent()) ui_drawLabel(320 - 10 - ui_measureLabel((u8 *)saving), 10, 1, (s32)saving, 2);
+    /* (wide: the frame is drawn WIDE_X in from the plane's edge, so the corner is that much past the frame's) */
+    int port_movie_recent(void);
+    const int wide = port_setting_get(SET_SHARP) == 2 && !(mode == 1 && port_movie_recent()); /* (ui_split.c port_wide_wanted's) */
+    const int right = wide ? 320 + (400 - 320) / 2 : 320;
+    if (port_autosave_recent()) ui_drawLabel(right - 10 - ui_measureLabel((u8 *)saving), 10, 1, (s32)saving, 2);
 }
 void port_fast_toggle(void) { port_setting_set(SET_FAST, !port_setting_get(SET_FAST)); }
 static int opt_page, opt_row; /* the page shown, and the row the D-pad is on (the panel by buttons: port_pad_filter) */

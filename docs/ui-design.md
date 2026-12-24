@@ -59,8 +59,8 @@ item is marked **[done]**, **[partial]** (what is missing follows) or **[todo]**
     battle screen. Touch only: no button chord. Whether it is on is the session's: never kept in settings.cfg or
     in a save, and off again at the title, so a game started or loaded (the auto-save too) begins at normal speed.
   - **Screen**: 3D depth (low / normal / high, on top of the slider; a New 3DS's), top screen (fit: scaled to the
-    screen's height; sharp: the PS1's pixels 1:1; wide: the scene drawn 400x240 where it can be, 1:1 elsewhere:
-    docs/widescreen.md).
+    screen's height; sharp: the PS1's pixels 1:1; wide, the default: the scene drawn 400x240 where it can be, 1:1
+    elsewhere: docs/widescreen.md; a settings.cfg written before keeps its choice).
   - **Sound**: music, sound effects and movies, a slider each, 0-100 with the number beside it: the stylus
     sets the value where it goes down and drags it (the file is written when the panel closes, as for every option: an SD write stalls an Old 3DS), the D-pad steps by tens.
     A settings.cfg from when they were five steps is read as 0-100.

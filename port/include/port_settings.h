@@ -5,8 +5,8 @@
 
 enum {
     SET_DEPTH,      /* 3D depth: 0 50%, 1 100%, 2 150% (render.c; a New 3DS's) */
-    SET_SHARP,      /* top screen: 0 fit to its height, 1 the PS1's pixels 1:1 (render.c), 2 wide: the scene drawn
-                     * 400x240 where it can be (psx_wide.h; 1:1 elsewhere) */
+    SET_SHARP,      /* top screen: 0 fit to its height, 1 the PS1's pixels 1:1 (render.c), 2 wide (the default):
+                     * the scene drawn 400x240 where it can be (psx_wide.h; 1:1 elsewhere) */
     SET_VOICES,     /* voice packs' volume, 0-100 (0 off) (voice.c) */
     SET_FAST,       /* fast forward on (boosters.c: three of the game's frames for each one drawn, the battle swirl cut
                      * short). The bottom screen's button turns it on and off; never kept in the file, and off again
