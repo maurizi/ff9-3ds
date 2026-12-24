@@ -527,7 +527,8 @@ void port_fast_icon(RECT *r, int box) {
  * (autosave.c): drawn with the game's windows (ui_split.c win_drawAll, into the frame's own packets), which in a
  * field and on the world map stay on the top screen over the scene; held back while the scene is still loading or
  * fading in, so its two seconds or so are of the scene in view. Clear of every button, and the same place in both.
- * Wide, in the picture's corner: the plane's, or a field's masked edge (a field no wider than the PS1's).
+ * Wide, in the picture's corner: the plane's, or a field's masked edge (a field no wider than the PS1's), where that
+ * edge comes furthest in as the camera moves (field_wide.c port_wide_shown_right): it stays put while shown.
  * (Not top_hud's list: that one is walked as a scene of its own, which a menu's paused scene allows and the world
  * map's running one does not.) */
 int port_autosave_recent(void);
@@ -535,13 +536,16 @@ static int field_ready; /* (defined below, with the field's loading) */
 void port_saving_label(void) {
     static const char saving[] = TX("SAVING", "GUARDANDO", "SALVATAGGIO", "SPEICHERN", "SAUVEGARDE", "\xBE\xB0\xCC\xDE");
     const int mode = g_gameState->mode;
-    if ((mode != 1 && mode != 3) || port_menu_state() || (mode == 1 && !field_ready) || fade_isBusy()) return;
+    static int pinned; /* (the right edge it keeps while shown: the picture's at its innermost) */
+    if ((mode != 1 && mode != 3) || port_menu_state() || (mode == 1 && !field_ready) || fade_isBusy()) { pinned = 0; return; }
     /* (wide: the frame is drawn WIDE_X in from the plane's edge, so the corner is that much past the frame's) */
     int port_movie_recent(void);
     const int wide = port_setting_get(SET_SHARP) == 2 && !(mode == 1 && port_movie_recent()); /* (ui_split.c port_wide_wanted's) */
     int port_wide_shown_right(void); /* (field_wide.c: a field's picture may end before the plane's edge, masked) */
     const int right = !wide ? 320 : mode == 1 ? port_wide_shown_right() : 320 + (400 - 320) / 2;
-    if (port_autosave_recent()) ui_drawLabel(right - 10 - ui_measureLabel((u8 *)saving), 10, 1, (s32)saving, 2);
+    if (!port_autosave_recent()) { pinned = 0; return; }
+    if (!pinned || right < pinned) pinned = right; /* (in further only if the view went where its limits don't reach) */
+    ui_drawLabel(pinned - 10 - ui_measureLabel((u8 *)saving), 10, 1, (s32)saving, 2);
 }
 void port_fast_toggle(void) { port_setting_set(SET_FAST, !port_setting_get(SET_FAST)); }
 static int opt_page, opt_row; /* the page shown, and the row the D-pad is on (the panel by buttons: port_pad_filter) */

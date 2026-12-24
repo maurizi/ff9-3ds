@@ -250,6 +250,14 @@ lines top and bottom). Widescreen draws the scene itself 400 wide: real scene in
   1985-2097, 103 wide 1968-2038 after its loading beat; 100, 111 full speed; 117 2065-2172 (sharp, measured in the
   sweep: 2132-2163). The bottom screen checked on the console: the map's mark moves without traces, the colons
   blink.
+- 2026-12-24: the auto-save's SAVING (field_hud.c port_saving_label) sat at the PS1 frame's corner, 40 columns in;
+  placed at the wide screen's, it lay under the mask in a field no wider than the PS1's (Prima Vista's 52, 53, 100)
+  and was not shown. It is placed from the right edge the mask leaves (port_wide_shown_right) where that edge comes
+  furthest in as the camera moves, and kept there while shown: per layer its edge at the camera's wide scroll limits
+  while it follows the player (a parallax layer moving scrollX/256 of the scroll), at a script's pan target during
+  a pan, where it is with the camera held. Host sweep of every field for edges that move: 1057 (360 to 320 walking
+  right) and 1153 (to 336) predicted as reached; a held camera (60, 705, 760, 2855) predicted as it stays. Field
+  1153's pan with SAVING up: the label stays put while the mask comes in. Host and Azahar (field 53).
 - 2026-12-15: a scene's camera pan (user's video: the Prima Vista hallway, field 54, Ruby's scene). The script pans
   with EVT_OP_BG_SCROLL_TO to x 256 of the camera's 160..272; fldbg_scrollTo takes no scroll limits, so wide the right
   24 columns lay past the background's art and were masked black. port_wide_scroll_to (config/patches.txt) holds a

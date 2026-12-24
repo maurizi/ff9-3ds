@@ -121,9 +121,11 @@ static void layer_extent(const BgFile *h, const BgOverlay *o, int j) {
 }
 
 static int shown_x0 = -WIDE_X, shown_x1 = SCREEN_W + WIDE_X; /* (the mask's this frame: the columns it leaves shown) */
-/* the right edge of the field's picture in the PS1 frame's columns (320 + WIDE_X with no mask: field_hud.c's SAVING,
- * kept on the picture and off a black margin) */
-int port_wide_shown_right(void) { return port_fldwide_x && g_fieldBgData ? shown_x1 : SCREEN_W + WIDE_X; }
+static int inner_x1 = SCREEN_W + WIDE_X; /* (and the furthest in its right edge comes as the camera moves: below) */
+/* the right edge of the field's picture in the PS1 frame's columns at its innermost, wherever the camera goes within
+ * its limits (320 + WIDE_X with no mask): field_hud.c's SAVING, kept on the picture and off a black margin, and still
+ * while the view scrolls under it */
+int port_wide_shown_right(void) { return port_fldwide_x && g_fieldBgData ? inner_x1 : SCREEN_W + WIDE_X; }
 /* A script's camera pan (EVT_OP_BG_SCROLL_TO): fldbg_scrollTo takes its target as given, no scroll limits, and a
  * scene's scripts park the camera anywhere in the PS1's range: field 54's Ruby scene at x 256 of 160..272, where the
  * wide view's right 24 columns lay past the background's art, masked black (the user's video). While wide, a target
@@ -151,6 +153,16 @@ void port_field_wide_mask(void) {
     const int buf = *g_fieldBgCtx.bufIndex;
     int x0 = 0x7FFF, y0 = 0x7FFF, x1 = -0x8000, y1 = -0x8000;
     int dx0 = -0x8000, dy0 = -0x8000, dx1 = 0x7FFF, dy1 = 0x7FFF; /* (a darkness layer's, over the PS1's screen) */
+    /* (and the right edge at the camera's scroll limits, the wide ones: while it follows the player it goes anywhere
+     * within them, and a script's pan within the PS1's is held there, port_wide_scroll_to. A plain layer moves left
+     * as the camera goes right, a parallax one less (fldbg_updateOverlays: its x moved by scrollX/256 of the scroll);
+     * a script's pan goes to its target, and a camera not following, or held where a pan left it, stays where it is) */
+    const int c = g_fieldBgState.cameraId, sx = g_fieldBgState.scroll.x, scroll = g_fieldBgState.flags & FLDBG_SCROLL_MODE;
+    const int follows = (g_fieldBgState.flags & FLDBG_FOLLOW) && (scroll == 0 || scroll == FLDBG_SCROLL_TO_PLAYER) &&
+                        c < cam_count && cams[c].known && cams[c].adj[0] > -0x7000 && cams[c].adj[1] < 0x7000;
+    const int pan = scroll == FLDBG_SCROLL_START || scroll == FLDBG_SCROLL_RUN;
+    const int at[2] = {follows ? cams[c].adj[0] : sx, follows ? cams[c].adj[1] : pan ? g_fieldBgState.scrollToX : sx};
+    int at_x1[2] = {-0x8000, -0x8000};
     for (int j = 0; j < h->overlayCount && j < OVLS; ++j) {
         if (!(o[j].flags & FLDBG_OVL_VISIBLE) || (o[j].flags & (FLDBG_OVL_LOOP | FLDBG_OVL_SKEW_LOOP | FLDBG_OVL_SCREEN)) ||
             o[j].cameraId != g_fieldBgState.cameraId || !o[j].tileCount)
@@ -171,17 +183,23 @@ void port_field_wide_mask(void) {
         if (ly + ovl_ext[j].y0 < y0) y0 = ly + ovl_ext[j].y0;
         if (lx + ovl_ext[j].x1 > x1) x1 = lx + ovl_ext[j].x1;
         if (ly + ovl_ext[j].y1 > y1) y1 = ly + ovl_ext[j].y1;
+        const int rate = (o[j].flags & FLDBG_OVL_PARALLAX) && o[j].scrollX != FLDBG_OVL_NO_SCROLL ? o[j].scrollX - 256 : -256;
+        for (int k = 0; k < 2; ++k) {
+            const int e = lx + ovl_ext[j].x1 + rate * (at[k] - sx) / 256;
+            if (e > at_x1[k]) at_x1[k] = e;
+        }
     }
     if (x0 > x1) return; /* (no plain layer: nothing to go by) */
     /* and what the PS1 could show at some scroll within the camera's limits as the game set them (a layer parked
      * where no scroll reaches, as the forest's title in field 250's top rows, stays hidden) */
-    const int c = g_fieldBgState.cameraId;
     if (c < cam_count && cams[c].known) {
         const s16 *v = cams[c].ps1; /* (scroll: the view's centre; a scroll s at x 160) */
-        const int sx = g_fieldBgState.scroll.x, sy = g_fieldBgState.scroll.y;
+        const int sy = g_fieldBgState.scroll.y;
         if (v[0] > -0x7000 && v[1] < 0x7000) {
             if (v[0] - sx > x0) x0 = v[0] - sx;
             if (v[1] - sx + SCREEN_W < x1) x1 = v[1] - sx + SCREEN_W;
+            for (int k = 0; k < 2; ++k)
+                if (v[1] - at[k] + SCREEN_W < at_x1[k]) at_x1[k] = v[1] - at[k] + SCREEN_W;
         }
         if (v[2] > -0x7000 && v[3] < 0x7000) {
             if (v[2] - sy > y0) y0 = v[2] - sy;
@@ -193,6 +211,12 @@ void port_field_wide_mask(void) {
     if (dx1 < x1) x1 = dx1;
     if (dy1 < y1) y1 = dy1;
     const int L = -WIDE_X, T = -WIDE_Y, R = SCREEN_W + WIDE_X, B = SCREEN_H + WIDE_Y;
+    int in = x1; /* (the innermost of now and either limit: each layer's edge goes straight with the scroll) */
+    for (int k = 0; k < 2; ++k) {
+        const int e = at_x1[k] < dx1 ? at_x1[k] : dx1;
+        if (e < in) in = e;
+    }
+    inner_x1 = in > R ? R : in < SCREEN_W ? SCREEN_W : in;
     if (x0 < L) x0 = L;
     if (y0 < T) y0 = T;
     if (x1 > R) x1 = R;
